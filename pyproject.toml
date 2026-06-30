@@ -1,0 +1,81 @@
+[project]
+name = "photo-ferry"
+version = "0.1.0"
+description = "macOS background service that ferries bird photos from camera card to SSD, hash-verified"
+readme = "README.md"
+authors = [{ name = "Carter Pape", email = "github.com@carterpape.com" }]
+requires-python = ">=3.14"
+dependencies = [
+    "pyexiftool>=0.5.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.2,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pyright>=1.1.408", "pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15.7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: requires external tools (exiftool) or real image files",
+]
+addopts = [
+    "--cov=photo_ferry",
+    "--cov-report=term-missing",
+    "--cov-report=json",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+omit = ["tests/*"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "^\\s*\\.\\.\\.",  # Protocol/abstract stub bodies
+    "if TYPE_CHECKING:",  # type-only imports, never executed at runtime
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D212", # multi-line-summary-first-line: Conflicts with preferred rule D213 (multi-line-summary-second-line)
+    "D203", # incorrect-blank-line-before-class: Conflicts with preferred rule D211 (blank-line-before-class)
+    "COM812", # missing-trailing-comma: Conflicts with ruff's formatter; ruff itself warns to disable when both are enabled
+    "E501", # line-too-long: The formatter reflows code to line-length; long strings/comments it can't break shouldn't fail lint
+    "ICN001", # unconventional-import-alias: Full names of imports are always preferable to aliases.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/photo_ferry/exif.py" = [
+    "S603", # subprocess-without-shell-equals-true: pyexiftool spawns the trusted exiftool binary.
+    "S607", # start-process-with-partial-path: exiftool is resolved from PATH by design.
+]
+"tests/*" = [
+    "SLF001", # protected-access: Tests inspect private and protected variables.
+    "S101", # assert: Tests use assertions.
+    "D103", # missing-docstring-in-public-function: Test names are self-documenting.
+    "D104", # missing-docstring-in-public-package: Empty __init__.py test packages are fine.
+    "PLR2004", # magic-value-comparison: Expected values in assertions are intentional literals.
+]
+
+[tool.pyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.14"
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv"]
+strictDictionaryInference = true
+strictListInference = true
+strictSetInference = true
+deprecateTypingAliases = true
+disableBytesTypePromotions = true
+enableReachabilityAnalysis = true
