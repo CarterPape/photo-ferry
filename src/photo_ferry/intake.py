@@ -17,7 +17,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from photo_ferry import dateroute, exif, hashing, identify, verify
+from photo_ferry import dateroute, exif, hashing, identify, transfer, verify
 from photo_ferry.ledger import Stage
 
 if TYPE_CHECKING:
@@ -27,9 +27,6 @@ if TYPE_CHECKING:
     from photo_ferry.anomaly import AnomalySink
     from photo_ferry.exif import ExifRecord
     from photo_ferry.ledger import Ledger, LedgerEntry
-    from photo_ferry.verify import VerifyResult
-
-_DEFAULT_MAX_ATTEMPTS = 3
 
 
 def _utcnow() -> datetime.datetime:
@@ -133,25 +130,6 @@ def _deliver(src: Path, content_hash: str, target: _Target, ctx: _Context) -> tu
     return target.outcome, content_hash
 
 
-def _copy_verify(src: Path, dst: Path, ctx: _Context) -> VerifyResult:
-    """
-    Copy `src`→`dst` and verify by hash, retrying up to `max_attempts`; return the final result.
-
-    Returns the first identical result, or the last (still-diverging) one if every attempt failed. `verify_identical` re-hashes the card file each pass — a deliberate fresh integrity read immediately before any delete, not waste.
-    """
-    result = None
-    for _attempt in range(ctx.max_attempts):
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        ctx.copy(src, dst)
-        result = verify.verify_identical(src, dst, algo=ctx.algo)
-        if result.identical:
-            return result
-    if result is None:  # pragma: no cover - max_attempts is always >= 1
-        msg = "max_attempts must be at least 1"
-        raise ValueError(msg)
-    return result
-
-
 def _process_file(src: Path, record: ExifRecord, ctx: _Context) -> tuple[_Outcome, str]:
     """
     Ferry one readable file: discover, (maybe resume), pick target, copy→verify→deliver.
@@ -191,7 +169,9 @@ def _process_file(src: Path, record: ExifRecord, ctx: _Context) -> tuple[_Outcom
         ctx.ledger.mark_stage(content_hash, Stage.FLAGGED, at=ctx.clock())
         return _Outcome.FLAGGED, content_hash
 
-    result = _copy_verify(src, dst, ctx)
+    result = transfer.copy_verify(
+        src, dst, copy=ctx.copy, algo=ctx.algo, max_attempts=ctx.max_attempts
+    )
     if not result.identical:
         ctx.anomaly.verify_mismatch(
             path=src,
@@ -219,7 +199,7 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
     read_exif: Callable[[list[Path]], list[ExifRecord]] = exif.read_exif,
     copy: Callable[[Path, Path], object] = shutil.copy2,
     dry_run: bool = False,
-    max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+    max_attempts: int = transfer.DEFAULT_MAX_ATTEMPTS,
     algo: str = hashing.DEFAULT_ALGO,
     now: Callable[[], datetime.datetime] | None = None,
 ) -> IntakeResult:
