@@ -1,17 +1,9 @@
 """
 The hash-keyed, permanently-retained provenance ledger (SQLite).
 
-The ledger is the one component that knows "what stage is each file in." It is keyed
-by each photo's content hash, **rows are never deleted** (retained forever as the
-primary file-provenance record — see `pape-docs/0004`), and it stamps one timestamp
-column per lifecycle stage. Querying by hash or `DSC####` reconstructs a file's whole
-journey: card → staging → Brisbane → verified → any synthetic-GPS edit.
+The ledger is the one component that knows "what stage is each file in." It is keyed by each photo's content hash, **rows are never deleted** (retained forever as the primary file-provenance record — see `pape-docs/0004`), and it stamps one timestamp column per lifecycle stage. Querying by hash or `DSC####` reconstructs a file's whole journey: card → staging → Brisbane → verified → any synthetic-GPS edit.
 
-It's SQLite — a single file, but indexed and paged — chosen over a flat file because the
-tool handles thousands of files a month retained for years; you query rows, never load
-the lot. This module is pure data + transitions; it does no filesystem copy/delete and
-holds no pump logic. The db path is injected (the `~/Library/Application Support` resolver
-belongs to a later `guard`/`config` bite).
+It's SQLite — a single file, but indexed and paged — chosen over a flat file because the tool handles thousands of files a month retained for years; you query rows, never load the lot. This module is pure data + transitions; it does no filesystem copy/delete and holds no pump logic. The db path is injected (the `~/Library/Application Support` resolver belongs to a later `guard`/`config` bite).
 """
 
 from __future__ import annotations
@@ -45,8 +37,7 @@ class Stage(enum.StrEnum):
         return f"{self.value}_at"
 
 
-# The off-main-line stages (`flagged`, `gps_written`) are deliberately not modelled as a
-# linear FSM — the ledger exposes the raw timestamp columns and lets callers interpret them.
+# The off-main-line stages (`flagged`, `gps_written`) are deliberately not modelled as a linear FSM — the ledger exposes the raw timestamp columns and lets callers interpret them.
 _STAGE_COLUMNS: frozenset[str] = frozenset(stage.column for stage in Stage)
 
 
@@ -55,9 +46,7 @@ class LedgerEntry:
     """
     One file's row: its identity, capture metadata, and per-stage timestamps.
 
-    `content_hash` is the only true key — `dsc` (the `DSC####` filename stem) recurs
-    because the camera rolls its sequence counter mid-shoot. Stage timestamps are
-    tz-aware UTC; `capture_date` is the photo's **local** calendar date.
+    `content_hash` is the only true key — `dsc` (the `DSC####` filename stem) recurs because the camera rolls its sequence counter mid-shoot. Stage timestamps are tz-aware UTC; `capture_date` is the photo's **local** calendar date.
     """
 
     content_hash: str
@@ -167,9 +156,7 @@ class Ledger:
         """
         Insert a freshly-discovered file, or no-op if its hash is already known.
 
-        Idempotent by content hash: re-discovering a file (a resumed or repeated run)
-        keeps the original row and its `discovered_at`. Returns the resulting row either
-        way, so callers always get the canonical entry.
+        Idempotent by content hash: re-discovering a file (a resumed or repeated run) keeps the original row and its `discovered_at`. Returns the resulting row either way, so callers always get the canonical entry.
         """
         discovered_at = at or _utcnow()
         self._conn.execute(
@@ -204,13 +191,11 @@ class Ledger:
         """
         Stamp `stage`'s timestamp for a file, **first-write-wins**.
 
-        If the stage column is already set, this is a no-op — the original (earliest)
-        timestamp is the provenance fact we keep, so idempotent re-runs never clobber it.
+        If the stage column is already set, this is a no-op — the original (earliest) timestamp is the provenance fact we keep, so idempotent re-runs never clobber it.
         """
         timestamp = at or _utcnow()
         column = stage.column
-        # `column` comes from the closed `Stage` enum, never user input — safe to interpolate
-        # (column names can't be bound parameters); the `IS NULL` guard enforces first-write-wins.
+        # `column` comes from the closed `Stage` enum, never user input — safe to interpolate (column names can't be bound parameters); the `IS NULL` guard enforces first-write-wins.
         self._conn.execute(
             f"UPDATE files SET {column} = ? WHERE content_hash = ? AND {column} IS NULL",  # noqa: S608 - column is from the fixed Stage enum, not user input
             (timestamp.isoformat(), content_hash),
@@ -251,8 +236,7 @@ class Ledger:
         """
         Return the hashes for a capture date already verified-present on Brisbane.
 
-        The flush pump uses this to merge-by-hash, so a date that partly landed on
-        Brisbane before staging took the rest isn't recopied.
+        The flush pump uses this to merge-by-hash, so a date that partly landed on Brisbane before staging took the rest isn't recopied.
         """
         rows = self._conn.execute(
             """

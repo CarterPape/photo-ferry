@@ -1,18 +1,9 @@
 """
 Batch-read the EXIF photo-ferry needs: capture time and GPS-fix status.
 
-The one integration boundary in the foundation — it shells out to `exiftool` (via
-`pyexiftool`) over a single persistent process for the whole batch. It reads only:
-`DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder, and
-`GPSStatus` (`A` = has a fix, `V` = void) so a later bite can detect GPS-less shoots
-to backfill. Interpreting `GPSStatus` and writing coordinates back belong to the
-deferred `gps` module; this module only surfaces the raw tag.
+The one integration boundary in the foundation — it shells out to `exiftool` (via `pyexiftool`) over a single persistent process for the whole batch. It reads only: `DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder, and `GPSStatus` (`A` = has a fix, `V` = void) so a later bite can detect GPS-less shoots to backfill. Interpreting `GPSStatus` and writing coordinates back belong to the deferred `gps` module; this module only surfaces the raw tag.
 
-⚠️ Capture time is kept **naive local wall-clock** — exactly as the camera wrote it.
-We never `.astimezone(UTC)` it: coercing a naive evening timestamp through the host's
-local zone to UTC rolls it into the next calendar day and files it under the wrong
-date. That is a real, shipped bug in the sibling project (`bird-photo-processor`
-pape-doc `0199`); photo-ferry must not repeat it.
+⚠️ Capture time is kept **naive local wall-clock** — exactly as the camera wrote it. We never `.astimezone(UTC)` it: coercing a naive evening timestamp through the host's local zone to UTC rolls it into the next calendar day and files it under the wrong date. That is a real, shipped bug in the sibling project (`bird-photo-processor` pape-doc `0199`); photo-ferry must not repeat it.
 """
 
 from __future__ import annotations
@@ -42,9 +33,7 @@ class ExifRecord:
     """
     The EXIF facts photo-ferry routes on, for one photo.
 
-    `captured_at` is the camera's **naive local** `DateTimeOriginal` (sub-second
-    precision when available), never timezone-shifted. `gps_status` is the raw
-    `GPSStatus` tag — `"A"` (fix), `"V"` (void), or `None` if the tag is absent.
+    `captured_at` is the camera's **naive local** `DateTimeOriginal` (sub-second precision when available), never timezone-shifted. `gps_status` is the raw `GPSStatus` tag — `"A"` (fix), `"V"` (void), or `None` if the tag is absent.
     """
 
     path: Path
@@ -56,10 +45,7 @@ def _parse_timestamp(date_str: str, subsec_str: str) -> datetime.datetime | None
     """
     Parse `DateTimeOriginal` (+ sub-second) into a **naive local** datetime.
 
-    `DateTimeOriginal` format: `'2024:06:15 21:00:01'`. `SubSecTimeOriginal` is a
-    fractional-second string like `'456'` (= 456 ms). Returns `None` if the date
-    string is empty or unparseable. Crucially, the result carries **no tzinfo** —
-    it is wall-clock time as the camera recorded it.
+    `DateTimeOriginal` format: `'2024:06:15 21:00:01'`. `SubSecTimeOriginal` is a fractional-second string like `'456'` (= 456 ms). Returns `None` if the date string is empty or unparseable. Crucially, the result carries **no tzinfo** — it is wall-clock time as the camera recorded it.
     """
     if not date_str:
         return None
@@ -82,10 +68,7 @@ def read_exif(paths: list[Path]) -> list[ExifRecord]:
     """
     Batch-read EXIF for `paths`, returning one `ExifRecord` per readable photo.
 
-    Uses a single persistent `exiftool` process. Files whose `DateTimeOriginal`
-    can't be parsed are skipped with a warning rather than aborting the batch — a
-    dropped file simply isn't ferried (it stays on the card), which is safe by
-    default; reconciling enumerated-vs-read files is the (deferred) pump's job.
+    Uses a single persistent `exiftool` process. Files whose `DateTimeOriginal` can't be parsed are skipped with a warning rather than aborting the batch — a dropped file simply isn't ferried (it stays on the card), which is safe by default; reconciling enumerated-vs-read files is the (deferred) pump's job.
     """
     if not paths:
         return []

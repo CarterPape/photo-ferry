@@ -1,12 +1,7 @@
 """
 Recognize the camera card and enumerate the files worth ferrying.
 
-Belt-and-suspenders card identification (see `pape-docs/0003`): act only on a volume
-**named exactly `Anhinga`** that **also contains a `DCIM/` tree**, so a non-camera disk
-sharing the label, or a label-match with no photos, can't trigger a destructive run.
-Within the card, only RAW `.ARW` files are ferriable — Carter shoots RAW-only, and the
-camera's folder/sequence structure is deliberately flattened and ignored (the seq counter
-rolls mid-shoot, so one day spans several card folders; we bucket by EXIF date instead).
+Belt-and-suspenders card identification (see `pape-docs/0003`): act only on a volume **named exactly `Anhinga`** that **also contains a `DCIM/` tree**, so a non-camera disk sharing the label, or a label-match with no photos, can't trigger a destructive run. Within the card, only RAW `.ARW` files are ferriable — Carter shoots RAW-only, and the camera's folder/sequence structure is deliberately flattened and ignored (the seq counter rolls mid-shoot, so one day spans several card folders; we bucket by EXIF date instead).
 """
 
 from __future__ import annotations
@@ -32,10 +27,7 @@ def ferriable_files(volume: Path) -> list[Path]:
     """
     Return every ferriable `.ARW` under the card's `DCIM/`, recursively, sorted.
 
-    The card's per-folder seq structure is flattened — all RAWs across all `DCIM/`
-    subfolders come back in one sorted list, since photo-ferry groups by capture date,
-    not by the camera's folders. Matching is case-insensitive; non-`.ARW` files (e.g.
-    in-camera `.JPG`) are skipped.
+    The card's per-folder seq structure is flattened — all RAWs across all `DCIM/` subfolders come back in one sorted list, since photo-ferry groups by capture date, not by the camera's folders. Matching is case-insensitive; non-`.ARW` files (e.g. in-camera `.JPG`) are skipped.
     """
     dcim = volume / "DCIM"
     return sorted(

@@ -1,9 +1,7 @@
 """
 Tests for `exif` — naive-local capture time + raw GPS status.
 
-The pure `_parse_timestamp` logic and the `read_exif` orchestration are covered
-hermetically (mocking the exiftool boundary). One `integration`-marked test runs
-against a real `exiftool` to lock the end-to-end naive-local-time contract.
+The pure `_parse_timestamp` logic and the `read_exif` orchestration are covered hermetically (mocking the exiftool boundary). One `integration`-marked test runs against a real `exiftool` to lock the end-to-end naive-local-time contract.
 """
 
 from __future__ import annotations
