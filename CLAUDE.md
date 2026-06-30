@@ -8,7 +8,7 @@ photo-ferry is the **upstream stage** for `bird-photo-processor` (`/Users/carter
 
 The design lives in the pape-docs: `0003` is the v1 design spec (two-pump ferry + GPS hole-filling) and `0004` the provenance/ledger design; `0001`/`0002` are the founding ideas they supersede. **Before building, read `pape-docs/0005`** — the living build-state tracker of what's already built and the next bite in dependency order. `pape-docs/0000` indexes them all.
 
-Currently built (bite 1 — the safe, non-destructive foundation, 100% covered): the `ledger` (SQLite provenance store), `hashing`/`verify`, `dateroute`, `identify`, and the `exif` reader. The destructive pumps (`intake`/`flush`), GPS backfill, and the LaunchAgent `guard` are not built yet (see `0005`).
+Currently built (100% covered): bite 1 — the safe foundation (`ledger`, `hashing`/`verify`, `dateroute`, `identify`, `exif`); and bite 2 — the **`intake` pump** (card-emptying copy→verify→delete→eject, per-file Brisbane-or-staging target, `--dry-run`, per-file mismatch isolation) and the thin **`anomaly`** JSONL sink it feeds. Paths and the two OS touchpoints (eject, mount probe) are injected, so intake is hermetic; the real wrappers are `# pragma: no cover` for the `guard` bite. Not built yet (see `0005`): the `flush` pump, the `config`/path resolver, the single-instance lock, GPS backfill, and the LaunchAgent `guard`.
 
 ⚠️ **Capture time is naive-local, never UTC-shifted.** photo-ferry buckets photos by the camera's wall-clock `DateTimeOriginal`; coercing it through UTC rolls evening shots into the next day's folder. That's a real shipped bug in the sibling (`bird-photo-processor` pape-doc `0199`) — don't reintroduce it here.
 
