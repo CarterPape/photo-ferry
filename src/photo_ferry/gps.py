@@ -10,10 +10,12 @@ It knows nothing about queues, geocoding, or the ledger: enumerating GPS-less da
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import exiftool
+
+# Re-exported at runtime (not under TYPE_CHECKING): `gps.Coordinates` is part of this module's public surface — callers and tests construct it as `gps.Coordinates(...)`.
+from photo_ferry.coordinates import Coordinates  # noqa: TC001
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -42,18 +44,6 @@ _MEASURE_MODE_2D = "2"
 _MAP_DATUM_WGS84 = "WGS-84"
 _PROCESSING_METHOD_MANUAL = "MANUAL"
 """Stamped on every backfill — present ⇒ synthetic, absent ⇒ original camera measurement."""
-
-
-@dataclass(frozen=True)
-class Coordinates:
-    """
-    A WGS-84 location as signed decimal degrees, as `geocode` produces and the GPS IFD stores.
-
-    `latitude` is positive north / negative south; `longitude` is positive east / negative west. The EXIF GPS IFD instead stores an unsigned magnitude plus a hemisphere ref char, so `write_location` splits the sign off into `GPSLatitudeRef`/`GPSLongitudeRef`.
-    """
-
-    latitude: float
-    longitude: float
 
 
 def shoot_needs_location(records: Iterable[ExifRecord]) -> bool:
