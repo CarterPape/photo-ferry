@@ -46,7 +46,7 @@ class LedgerEntry:
     """
     One file's row: its identity, capture metadata, and per-stage timestamps.
 
-    `content_hash` is the only true key — `dsc` (the `DSC####` filename stem) recurs because the camera rolls its sequence counter mid-shoot. Stage timestamps are tz-aware UTC; `capture_date` is the photo's **local** calendar date.
+    `content_hash` is the only true key — the **immutable as-shot** content hash, `dsc` (the `DSC####` filename stem) recurs because the camera rolls its sequence counter mid-shoot. Stage timestamps are tz-aware UTC; `capture_date` is the photo's **local** calendar date. `written_hash` is set only when photo-ferry itself edits the file (a GPS backfill), recording the post-edit bytes so the delivered copy stays traceable without disturbing the as-shot identity.
     """
 
     content_hash: str
@@ -55,6 +55,7 @@ class LedgerEntry:
     capture_date: datetime.date
     byte_size: int
     discovered_at: datetime.datetime
+    written_hash: str | None = None
     staged_at: datetime.datetime | None = None
     staged_verified_at: datetime.datetime | None = None
     brisbane_at: datetime.datetime | None = None
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS files (
     capture_date         TEXT NOT NULL,
     byte_size            INTEGER NOT NULL,
     discovered_at        TEXT NOT NULL,
+    written_hash         TEXT,
     staged_at            TEXT,
     staged_verified_at   TEXT,
     brisbane_at          TEXT,
@@ -83,9 +85,25 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS idx_files_dsc_date ON files (dsc, capture_date);
 """
 
+# Columns added to `files` after the original schema shipped. `open()` reconciles an existing db to this set with idempotent `ALTER TABLE … ADD COLUMN` (SQLite grows a table's columns but never re-runs a `CREATE TABLE IF NOT EXISTS` against a live table).
+_MIGRATIONS: tuple[tuple[str, str], ...] = (("written_hash", "TEXT"),)
+
 
 def _utcnow() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
+    """
+    Bring an existing `files` table up to the current column set, idempotently.
+
+    A fresh db already has every column from `_SCHEMA`; a db created before a column was added does not, and `CREATE TABLE IF NOT EXISTS` won't add it. We diff the live columns against `_MIGRATIONS` and `ALTER TABLE … ADD COLUMN` any that are missing, then create the `written_hash` index — done here, after the column is guaranteed present, rather than in `_SCHEMA` (whose `CREATE INDEX` would run against a still-columnless old table).
+    """
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
+    for column, decl in _MIGRATIONS:
+        if column not in existing:
+            conn.execute(f"ALTER TABLE files ADD COLUMN {column} {decl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_files_written_hash ON files (written_hash)")
 
 
 def _row_to_entry(row: sqlite3.Row) -> LedgerEntry:
@@ -98,6 +116,7 @@ def _row_to_entry(row: sqlite3.Row) -> LedgerEntry:
         capture_date=datetime.date.fromisoformat(row["capture_date"]),
         byte_size=row["byte_size"],
         discovered_at=parse(row["discovered_at"]),
+        written_hash=row["written_hash"],
         staged_at=parse(row["staged_at"]) if row["staged_at"] else None,
         staged_verified_at=parse(row["staged_verified_at"]) if row["staged_verified_at"] else None,
         brisbane_at=parse(row["brisbane_at"]) if row["brisbane_at"] else None,
@@ -123,6 +142,7 @@ class Ledger:
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
         conn.executescript(_SCHEMA)
+        _apply_migrations(conn)
         conn.commit()
         return cls(conn)
 
@@ -202,6 +222,30 @@ class Ledger:
         )
         self._conn.commit()
 
+    def set_written_hash(self, content_hash: str, written_hash: str) -> None:
+        """
+        Record the post-edit bytes of a file photo-ferry itself edited (a GPS backfill).
+
+        **First-write-wins**, mirroring `mark_stage`: if `written_hash` is already set the call is a no-op, so an idempotent re-run never clobbers the recorded edit. The as-shot `content_hash` primary key is never touched — this only annotates the row with the bytes now on disk, so a later flush can trace the delivered copy back to its as-shot identity.
+        """
+        self._conn.execute(
+            "UPDATE files SET written_hash = ? WHERE content_hash = ? AND written_hash IS NULL",
+            (written_hash, content_hash),
+        )
+        self._conn.commit()
+
+    def resolve_hash(self, current_hash: str) -> str:
+        """
+        Map a file's *current* bytes hash back to its canonical (as-shot) `content_hash`.
+
+        A GPS-backfilled file's bytes hash to its `written_hash`; this returns the as-shot primary key for such a file so stage-stamping lands on the right row. When no row records `current_hash` as a `written_hash` — the common as-shot case — it returns `current_hash` unchanged, so callers can pass every hash through this uniformly.
+        """
+        row = self._conn.execute(
+            "SELECT content_hash FROM files WHERE written_hash = ?",
+            (current_hash,),
+        ).fetchone()
+        return row["content_hash"] if row is not None else current_hash
+
     def get_by_hash(self, content_hash: str) -> LedgerEntry | None:
         """Return the file's entry, or `None` if the hash is unknown."""
         row = self._conn.execute(
@@ -236,16 +280,16 @@ class Ledger:
         """
         Return the hashes for a capture date already verified-present on Brisbane.
 
-        The flush pump uses this to merge-by-hash, so a date that partly landed on Brisbane before staging took the rest isn't recopied.
+        The flush pump uses this to merge-by-hash, so a date that partly landed on Brisbane before staging took the rest isn't recopied. The projection is the file's *current* bytes hash — `COALESCE(written_hash, content_hash)` — so a GPS-backfilled file (whose on-disk bytes hash to `written_hash`) still matches a staged copy flush is comparing.
         """
         rows = self._conn.execute(
             """
-            SELECT content_hash FROM files
+            SELECT COALESCE(written_hash, content_hash) AS current_hash FROM files
             WHERE capture_date = ? AND brisbane_verified_at IS NOT NULL
             """,
             (capture_date.isoformat(),),
         ).fetchall()
-        return {row["content_hash"] for row in rows}
+        return {row["current_hash"] for row in rows}
 
 
 # Sanity guard: every dataclass field ending in `_at` must be a real stage column and vice-versa — keeps schema, enum, and dataclass from silently drifting apart.

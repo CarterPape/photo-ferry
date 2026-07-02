@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
@@ -139,6 +140,84 @@ def test_hashes_on_brisbane_only_counts_verified(tmp_path: Path) -> None:
         ledger.mark_stage("landed", Stage.BRISBANE_VERIFIED)
         ledger.mark_stage("other-day", Stage.BRISBANE_VERIFIED)
         assert ledger.hashes_on_brisbane(date) == {"landed"}
+
+
+def test_written_hash_defaults_to_none_and_round_trips(tmp_path: Path) -> None:
+    with _open(tmp_path) as ledger:
+        entry = _discover(ledger, content_hash="as-shot")
+        assert entry.written_hash is None  # untouched files carry no post-edit hash
+        ledger.set_written_hash("as-shot", "backfilled")
+        reloaded = ledger.get_by_hash("as-shot")
+        assert reloaded is not None
+        assert reloaded.written_hash == "backfilled"
+        assert reloaded.content_hash == "as-shot"  # the as-shot PK is never disturbed
+
+
+def test_set_written_hash_is_first_write_wins(tmp_path: Path) -> None:
+    with _open(tmp_path) as ledger:
+        _discover(ledger, content_hash="as-shot")
+        ledger.set_written_hash("as-shot", "first")
+        ledger.set_written_hash("as-shot", "second")  # must be a no-op
+        entry = ledger.get_by_hash("as-shot")
+        assert entry is not None
+        assert entry.written_hash == "first"
+
+
+def test_resolve_hash_maps_backfilled_bytes_to_as_shot_pk(tmp_path: Path) -> None:
+    with _open(tmp_path) as ledger:
+        _discover(ledger, content_hash="as-shot")
+        ledger.set_written_hash("as-shot", "backfilled")
+        # A file whose current bytes hash to `backfilled` resolves back to its as-shot PK.
+        assert ledger.resolve_hash("backfilled") == "as-shot"
+
+
+def test_resolve_hash_passes_through_unknown_hash(tmp_path: Path) -> None:
+    with _open(tmp_path) as ledger:
+        _discover(ledger, content_hash="as-shot")
+        # The common as-shot case: no row records this as a written_hash, so it's unchanged.
+        assert ledger.resolve_hash("as-shot") == "as-shot"
+        assert ledger.resolve_hash("never-seen") == "never-seen"
+
+
+def test_hashes_on_brisbane_returns_current_bytes_hash(tmp_path: Path) -> None:
+    date = datetime.date(2024, 6, 15)
+    with _open(tmp_path) as ledger:
+        _discover(ledger, content_hash="as-shot", capture_date=date)
+        ledger.mark_stage("as-shot", Stage.BRISBANE_VERIFIED)
+        ledger.set_written_hash("as-shot", "backfilled")
+        # The delivered file's bytes hash to `backfilled`, so that's what a merging flush compares.
+        assert ledger.hashes_on_brisbane(date) == {"backfilled"}
+
+
+def test_open_migrates_a_pre_written_hash_db(tmp_path: Path) -> None:
+    db = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE files (
+            content_hash TEXT PRIMARY KEY, hash_algo TEXT NOT NULL, dsc TEXT NOT NULL,
+            capture_date TEXT NOT NULL, byte_size INTEGER NOT NULL, discovered_at TEXT NOT NULL,
+            staged_at TEXT, staged_verified_at TEXT, brisbane_at TEXT, brisbane_verified_at TEXT,
+            card_deleted_at TEXT, gps_written_at TEXT, flagged_at TEXT
+        );
+        """,
+    )
+    conn.execute(
+        "INSERT INTO files (content_hash, hash_algo, dsc, capture_date, byte_size, discovered_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        ("old-row", "blake2b", "DSC0001", "2024-06-15", 10, "2024-06-15T12:00:00+00:00"),
+    )
+    conn.commit()
+    conn.close()
+    # Opening an old db must add the missing column, leaving the pre-existing row usable.
+    with Ledger.open(db) as ledger:
+        entry = ledger.get_by_hash("old-row")
+        assert entry is not None
+        assert entry.written_hash is None
+        ledger.set_written_hash("old-row", "backfilled")
+        reloaded = ledger.get_by_hash("old-row")
+        assert reloaded is not None
+        assert reloaded.written_hash == "backfilled"
 
 
 def test_rows_are_retained_across_reopen(tmp_path: Path) -> None:

@@ -103,15 +103,15 @@ def _staged_capture_date(src: Path) -> datetime.date | None:
 
 
 def _deliver(
-    src: Path, content_hash: str, outcome: _Outcome, ctx: _Context
+    src: Path, content_hash: str, ledger_key: str, outcome: _Outcome, ctx: _Context
 ) -> tuple[_Outcome, str]:
     """
     Stamp Brisbane arrival + verification, then (unless `dry_run`) drop the staging copy.
 
-    Both stage marks are first-write-wins, so the dedup path (already Brisbane-verified) re-stamps nothing; only the staging unlink is real work, and `BRISBANE_VERIFIED` is the standing signal that the staging copy is now redundant — there is deliberately no separate `STAGING_DELETED` stage.
+    Both stage marks are first-write-wins, so the dedup path (already Brisbane-verified) re-stamps nothing; only the staging unlink is real work, and `BRISBANE_VERIFIED` is the standing signal that the staging copy is now redundant — there is deliberately no separate `STAGING_DELETED` stage. Stamping uses `ledger_key` (the as-shot primary key) so a GPS-backfilled file — whose on-disk `content_hash` is its post-edit bytes — still lands on its original row; the returned `content_hash` stays the current bytes (unused for these non-flagged outcomes, kept for tuple symmetry).
     """
-    ctx.ledger.mark_stage(content_hash, Stage.BRISBANE, at=ctx.clock())
-    ctx.ledger.mark_stage(content_hash, Stage.BRISBANE_VERIFIED, at=ctx.clock())
+    ctx.ledger.mark_stage(ledger_key, Stage.BRISBANE, at=ctx.clock())
+    ctx.ledger.mark_stage(ledger_key, Stage.BRISBANE_VERIFIED, at=ctx.clock())
     if not ctx.dry_run:
         src.unlink()
     return outcome, content_hash
@@ -124,6 +124,8 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
     Returns the file's outcome and its content hash (the hash is the flag key when the outcome is `FLAGGED`, and harmless otherwise).
     """
     content_hash = hashing.hash_file(src, algo=ctx.algo)
+    # `content_hash` is the file's *current* bytes (all byte comparisons below use it); `ledger_key` maps that back to the as-shot primary key for stamping, so a GPS-backfilled staged file stamps its original row rather than silently no-op'ing. For an untouched file the two are identical.
+    ledger_key = ctx.ledger.resolve_hash(content_hash)
     dsc = identify.dsc_stem(src)
     capture_date = _staged_capture_date(src)
     if capture_date is None:
@@ -132,7 +134,7 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
             path=src,
             detail=f"staging leaf {src.parent.name!r} is not a YYYY-MM-DD date",
         )
-        ctx.ledger.mark_stage(content_hash, Stage.FLAGGED, at=ctx.clock())
+        ctx.ledger.mark_stage(ledger_key, Stage.FLAGGED, at=ctx.clock())
         return _Outcome.FLAGGED, content_hash
 
     fragment = dateroute.date_fragment(capture_date)
@@ -142,18 +144,18 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
     if content_hash in ctx.ledger.hashes_on_brisbane(capture_date) and (
         dst.exists() and verify.verify_identical(src, dst, algo=ctx.algo).identical
     ):
-        return _deliver(src, content_hash, _Outcome.DEDUPED, ctx)
+        return _deliver(src, content_hash, ledger_key, _Outcome.DEDUPED, ctx)
 
     if dst.exists():
         existing_hash = hashing.hash_file(dst, algo=ctx.algo)
         if existing_hash == content_hash:
             # Brisbane already holds this exact file (a prior partial flush, or intake's own crash between copy and stage-mark) — adopt it, no recopy.
-            return _deliver(src, content_hash, _Outcome.TO_BRISBANE, ctx)
+            return _deliver(src, content_hash, ledger_key, _Outcome.TO_BRISBANE, ctx)
         # Distinct content at the same date+name (the camera recycles its seq counter) — never overwrite a real file.
         ctx.anomaly.collision(
             path=src, dsc=dsc, dst=dst, src_hash=content_hash, existing_hash=existing_hash
         )
-        ctx.ledger.mark_stage(content_hash, Stage.FLAGGED, at=ctx.clock())
+        ctx.ledger.mark_stage(ledger_key, Stage.FLAGGED, at=ctx.clock())
         return _Outcome.FLAGGED, content_hash
 
     result = transfer.copy_verify(
@@ -168,10 +170,10 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
             dst_hash=result.dst_hash,
             attempts=ctx.max_attempts,
         )
-        ctx.ledger.mark_stage(content_hash, Stage.FLAGGED, at=ctx.clock())
+        ctx.ledger.mark_stage(ledger_key, Stage.FLAGGED, at=ctx.clock())
         return _Outcome.FLAGGED, content_hash
 
-    return _deliver(src, content_hash, _Outcome.TO_BRISBANE, ctx)
+    return _deliver(src, content_hash, ledger_key, _Outcome.TO_BRISBANE, ctx)
 
 
 def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, named, keyword-only seam

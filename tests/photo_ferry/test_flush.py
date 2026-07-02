@@ -439,6 +439,85 @@ def test_unparseable_staging_folder_is_flagged(tmp_path: Path) -> None:
     assert stray.exists()  # left where it was
 
 
+def test_delivers_backfilled_staged_file_and_stamps_as_shot_row(tmp_path: Path) -> None:
+    # locations backfilled this staged file before flush ran: its on-disk bytes are post-edit, while the ledger keeps the as-shot content_hash as PK and the new bytes in written_hash.
+    staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"gps-written"})
+    as_shot = _hash_of(b"as-shot-original")
+    written = _hash_of(b"gps-written")
+    sink, eject = _sink(tmp_path), _Eject()
+    with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
+        ledger.record_discovery(
+            content_hash=as_shot,
+            hash_algo=hashing.DEFAULT_ALGO,
+            dsc="DSC0001",
+            capture_date=_DATE,
+            byte_size=len(b"gps-written"),
+        )
+        ledger.mark_stage(as_shot, Stage.STAGED)
+        ledger.mark_stage(as_shot, Stage.STAGED_VERIFIED)
+        ledger.mark_stage(as_shot, Stage.GPS_WRITTEN)
+        ledger.set_written_hash(as_shot, written)
+        result = run_flush(
+            staging_root=staging,
+            brisbane_root=tmp_path / "brisbane",
+            ledger=ledger,
+            is_brisbane_mounted=lambda: True,
+            eject=eject,
+            anomaly=sink,
+            now=_clock,
+        )
+        as_shot_entry = ledger.get_by_hash(as_shot)
+        stray = ledger.get_by_hash(written)  # the post-edit hash must not spawn its own row
+    sink.close()
+
+    dst = (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW")
+    assert result.to_brisbane == 1
+    assert dst.read_bytes() == b"gps-written"
+    assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # drained from staging
+    assert as_shot_entry is not None
+    assert (
+        as_shot_entry.brisbane_verified_at is not None
+    )  # stamped on the as-shot PK via resolve_hash
+    assert stray is None
+
+
+def test_merge_dedup_matches_backfilled_file_via_written_hash(tmp_path: Path) -> None:
+    # Same backfilled file, but its content already lives verified on Brisbane — dedup must match on the current (written_hash) bytes, so hashes_on_brisbane's COALESCE is exercised.
+    staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"gps-written"})
+    brisbane = _place_brisbane(tmp_path, "DSC0001.ARW", b"gps-written")
+    as_shot = _hash_of(b"as-shot-original")
+    written = _hash_of(b"gps-written")
+    spy = _SpyCopy()
+    sink, eject = _sink(tmp_path), _Eject()
+    with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
+        ledger.record_discovery(
+            content_hash=as_shot,
+            hash_algo=hashing.DEFAULT_ALGO,
+            dsc="DSC0001",
+            capture_date=_DATE,
+            byte_size=len(b"gps-written"),
+        )
+        for stage in (Stage.STAGED, Stage.STAGED_VERIFIED, Stage.BRISBANE, Stage.BRISBANE_VERIFIED):
+            ledger.mark_stage(as_shot, stage)
+        ledger.set_written_hash(as_shot, written)
+        result = run_flush(
+            staging_root=staging,
+            brisbane_root=tmp_path / "brisbane",
+            ledger=ledger,
+            is_brisbane_mounted=lambda: True,
+            eject=eject,
+            anomaly=sink,
+            copy=spy,
+            now=_clock,
+        )
+    sink.close()
+
+    assert spy.calls == 0  # already verified on Brisbane — never recopied
+    assert result.deduped == 1
+    assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # redundant staging copy dropped
+    assert brisbane.read_bytes() == b"gps-written"
+
+
 def test_empty_staging_is_a_noop(tmp_path: Path) -> None:
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
