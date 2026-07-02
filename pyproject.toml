@@ -7,6 +7,7 @@ authors = [{ name = "Carter Pape", email = "github.com@carterpape.com" }]
 requires-python = ">=3.14"
 dependencies = [
     "pyexiftool>=0.5.6",
+    "pyobjc-framework-corelocation>=12.2.1",
 ]
 
 [build-system]

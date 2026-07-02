@@ -24,6 +24,7 @@ def test_resolve_nests_db_and_staging_in_support_dir(tmp_path: Path) -> None:
     paths = _resolve(tmp_path)
     assert paths.db_path == paths.support_dir / "ledger.sqlite"
     assert paths.staging_root == paths.support_dir / "staging"
+    assert paths.locations_cache_path == paths.support_dir / "locations.json"
 
 
 def test_resolve_places_log_dir_under_logs(tmp_path: Path) -> None:
