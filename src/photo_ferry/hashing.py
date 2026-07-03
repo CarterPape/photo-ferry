@@ -1,7 +1,7 @@
 """
 Content hashing of photo files.
 
-The hash is the file's identity throughout photo-ferry: the ledger is keyed by it, and every copy is verified by comparing both sides' hashes before the source is deleted. Defaults to stdlib `blake2b` — fast, keyless, zero dependencies. The BLAKE3-vs-`blake2b` call from `pape-docs/0003` stays open; `DEFAULT_ALGO` is the single swap point, and the ledger records which algo produced each digest so a later switch leaves old rows verifiable.
+The hash is the file's identity throughout photo-ferry: the ledger is keyed by it, and every copy is verified by comparing both sides' hashes before the source is deleted. Defaults to stdlib `blake2b` — fast, keyless, zero dependencies. **BLAKE3 is the intended future** (decided in `pape-docs/0005`), deferred until its throughput on real RAW files justifies a native dependency; note the swap is not only `DEFAULT_ALGO` — `blake3` isn't a `hashlib` constructor name, so `hash_file` would need a small branch to route to the `blake3` package. The ledger records which algo produced each digest so a later switch leaves old rows verifiable without rehashing the archive.
 """
 
 from __future__ import annotations
