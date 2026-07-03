@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-photo-ferry = "photo_ferry.locations:main"
+photo-ferry = "photo_ferry.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11.2,<0.12.0"]

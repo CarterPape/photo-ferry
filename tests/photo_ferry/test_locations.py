@@ -13,7 +13,7 @@ from photo_ferry.coordinates import Coordinates
 from photo_ferry.exif import ExifRecord
 from photo_ferry.geocode import LocationCache
 from photo_ferry.ledger import Ledger
-from photo_ferry.locations import run_locations
+from photo_ferry.locations import count_pending_locations, run_locations
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -557,3 +557,60 @@ def test_non_date_leaf_and_jpg_are_ignored(tmp_path: Path) -> None:
     sink.close()
 
     assert result.enumerated == 0
+
+
+def test_count_pending_counts_a_void_shoot(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    count = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        read_exif=_reader(gps_by_path={photo: "V"}),
+    )
+    assert count == 1
+
+
+def test_count_pending_excludes_a_located_shoot(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    count = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        read_exif=_reader(gps_by_path={photo: "A"}),  # already has a fix
+    )
+    assert count == 0
+
+
+def test_count_pending_excludes_an_all_unreadable_shoot(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    count = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        read_exif=_reader(unreadable=frozenset({photo})),  # records falsy → not a location gap
+    )
+    assert count == 0
+
+
+def test_count_pending_gates_brisbane_on_the_mount(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    brisbane = tmp_path / "brisbane"
+    _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    _photo(brisbane, _OTHER_DATE_STR, "DSC0009.ARW", b"raw-b")
+    unmounted = count_pending_locations(
+        brisbane_root=brisbane,
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        read_exif=_reader(),  # every readable photo is void
+    )
+    mounted = count_pending_locations(
+        brisbane_root=brisbane,
+        staging_root=staging,
+        is_brisbane_mounted=lambda: True,
+        read_exif=_reader(),
+    )
+    assert unmounted == 1  # staging only
+    assert mounted == 2  # staging + Brisbane

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>            <string>com.carterpape.photo-ferry</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/carterpape/Developer/photo-ferry/.venv/bin/photo-ferry</string>
+        <string>guard</string>
+    </array>
+    <key>StartOnMount</key>     <true/>
+    <key>RunAtLoad</key>        <true/>
+    <key>ProcessType</key>      <string>Background</string>
+    <key>StandardOutPath</key>  <string>/Users/carterpape/Library/Logs/photo-ferry/launchd.out.log</string>
+    <key>StandardErrorPath</key><string>/Users/carterpape/Library/Logs/photo-ferry/launchd.err.log</string>
+</dict>
+</plist>

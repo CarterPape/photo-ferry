@@ -10,16 +10,14 @@ It's photo-ferry's first CLI and its first user-facing I/O — but the same inje
 
 from __future__ import annotations
 
-import argparse
 import datetime
 import enum
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from photo_ferry import config, exif, geocode, gps, hashing, intake
-from photo_ferry.anomaly import open_anomaly_sink
-from photo_ferry.ledger import Ledger, Stage
+from photo_ferry import exif, geocode, gps, hashing
+from photo_ferry.ledger import Stage
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -27,6 +25,7 @@ if TYPE_CHECKING:
 
     from photo_ferry.anomaly import AnomalySink
     from photo_ferry.coordinates import Coordinates
+    from photo_ferry.ledger import Ledger
 
 _RAW_SUFFIX = ".arw"  # the ferriable extension intake/flush filed; matched case-insensitively.
 _DEFAULT_SUGGESTIONS = 5  # how many recent locations to offer as prompt hints.
@@ -129,6 +128,30 @@ def _enumerate_shoots(
         for shoot_date, path in _scan_root(root):
             shoots[shoot_date].append(path)
     return shoots
+
+
+def count_pending_locations(
+    *,
+    brisbane_root: Path,
+    staging_root: Path,
+    is_brisbane_mounted: Callable[[], bool],
+    read_exif: Callable[[list[Path]], list[exif.ExifRecord]] = exif.read_exif,
+) -> int:
+    """
+    Count shoots (across staging + mounted Brisbane) that still have no GPS fix.
+
+    The number guard's "📍 N shoots need locations" banner reports. Reuses the same date-folder scan `run_locations` drains, so the count and the drain never disagree. An all-unreadable folder (`records` falsy) is *not* counted — it's a flagged anomaly the drain surfaces separately, not a "needs a location" shoot.
+    """
+    shoots = _enumerate_shoots(
+        brisbane_root=brisbane_root,
+        staging_root=staging_root,
+        is_brisbane_mounted=is_brisbane_mounted,
+    )
+    return sum(
+        1
+        for paths in shoots.values()
+        if (records := read_exif(paths)) and gps.shoot_needs_location(records)
+    )
 
 
 def _prompt_until_resolved(shoot_date: datetime.date, ctx: _Context) -> Coordinates | None:
@@ -296,42 +319,3 @@ def run_locations(  # noqa: PLR0913 - each injected collaborator is a distinct, 
         flagged_dates=tuple(flagged_dates),
         dry_run=dry_run,
     )
-
-
-def main(argv: list[str] | None = None) -> int:  # pragma: no cover - wires the real OS boundaries
-    """Parse `photo-ferry locations [--dry-run]` and drain the queue against the real defaults."""
-    parser = argparse.ArgumentParser(prog="photo-ferry")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    locations = subparsers.add_parser(
-        "locations",
-        help="Backfill GPS for shoots that landed without a fix",
-    )
-    locations.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Prompt and resolve, but never write EXIF or the ledger",
-    )
-    args = parser.parse_args(argv)
-
-    paths = config.Paths.default()
-    paths.ensure_local_dirs()
-    probe = intake.make_brisbane_probe(paths.brisbane_root)
-    sink = open_anomaly_sink(paths.log_dir)
-    try:
-        with Ledger.open(paths.db_path) as ledger:
-            run_locations(
-                brisbane_root=paths.brisbane_root,
-                staging_root=paths.staging_root,
-                ledger=ledger,
-                cache=geocode.LocationCache.open(paths.locations_cache_path),
-                anomaly=sink,
-                is_brisbane_mounted=probe,
-                dry_run=args.dry_run,
-            )
-    finally:
-        sink.close()
-    return 0
-
-
-if __name__ == "__main__":  # pragma: no cover - module entry point, excluded from coverage
-    raise SystemExit(main())

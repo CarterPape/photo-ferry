@@ -34,6 +34,9 @@ _STAGING_DIR_NAME = "staging"
 _CACHE_FILENAME = "locations.json"
 """The recent-locations cache within the support dir (`geocode.LocationCache` owns no filename)."""
 
+_LOCK_FILENAME = "guard.lock"
+"""The single-instance lock within the support dir (`guard.single_instance` owns no filename)."""
+
 
 @dataclass(frozen=True)
 class Paths:
@@ -54,6 +57,9 @@ class Paths:
 
     locations_cache_path: Path
     """The recent-locations cache, `support_dir / "locations.json"`; feeds `geocode.LocationCache.open`."""
+
+    lock_path: Path
+    """The single-instance lock, `support_dir / "guard.lock"`; `guard.single_instance` creates it on first open."""
 
     log_dir: Path
     """`<library>/Logs/photo-ferry` — the anomaly log's directory (the sink owns the filename)."""
@@ -77,6 +83,7 @@ class Paths:
             db_path=support_dir / _DB_FILENAME,
             staging_root=support_dir / _STAGING_DIR_NAME,
             locations_cache_path=support_dir / _CACHE_FILENAME,
+            lock_path=support_dir / _LOCK_FILENAME,
             log_dir=library_dir / "Logs" / _APP_DIR_NAME,
             brisbane_root=volumes_dir / BRISBANE_LABEL,
             card_volume=volumes_dir / identify.ANHINGA_LABEL,
