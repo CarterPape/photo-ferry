@@ -12,6 +12,7 @@ from photo_ferry.anomaly import AnomalySink, open_anomaly_sink
 from photo_ferry.coordinates import Coordinates
 from photo_ferry.exif import ExifRecord
 from photo_ferry.geocode import LocationCache
+from photo_ferry.gps_status_cache import GpsStatusCache
 from photo_ferry.ledger import Ledger
 from photo_ferry.locations import count_pending_locations, run_locations
 
@@ -105,6 +106,23 @@ def _reader(
         return records
 
     return read
+
+
+def _gps_cache(tmp_path: Path) -> GpsStatusCache:
+    """Open a fresh, empty verdict cache backed by a per-test `tmp_path` file."""
+    return GpsStatusCache.open(tmp_path / "gps-status.json")
+
+
+class _CountingReader:
+    """Wraps a fake `read_exif`, counting invocations — so a cache hit's skip is observable."""
+
+    def __init__(self, reader: Callable[[list[Path]], list[ExifRecord]]) -> None:
+        self._reader = reader
+        self.calls = 0
+
+    def __call__(self, paths: list[Path]) -> list[ExifRecord]:
+        self.calls += 1
+        return self._reader(paths)
 
 
 class _SpyWrite:
@@ -566,6 +584,7 @@ def test_count_pending_counts_a_void_shoot(tmp_path: Path) -> None:
         brisbane_root=tmp_path / "brisbane",
         staging_root=staging,
         is_brisbane_mounted=lambda: False,
+        cache=_gps_cache(tmp_path),
         read_exif=_reader(gps_by_path={photo: "V"}),
     )
     assert count == 1
@@ -578,6 +597,7 @@ def test_count_pending_excludes_a_located_shoot(tmp_path: Path) -> None:
         brisbane_root=tmp_path / "brisbane",
         staging_root=staging,
         is_brisbane_mounted=lambda: False,
+        cache=_gps_cache(tmp_path),
         read_exif=_reader(gps_by_path={photo: "A"}),  # already has a fix
     )
     assert count == 0
@@ -590,6 +610,7 @@ def test_count_pending_excludes_an_all_unreadable_shoot(tmp_path: Path) -> None:
         brisbane_root=tmp_path / "brisbane",
         staging_root=staging,
         is_brisbane_mounted=lambda: False,
+        cache=_gps_cache(tmp_path),
         read_exif=_reader(unreadable=frozenset({photo})),  # records falsy → not a location gap
     )
     assert count == 0
@@ -604,13 +625,115 @@ def test_count_pending_gates_brisbane_on_the_mount(tmp_path: Path) -> None:
         brisbane_root=brisbane,
         staging_root=staging,
         is_brisbane_mounted=lambda: False,
+        cache=_gps_cache(tmp_path),
         read_exif=_reader(),  # every readable photo is void
     )
     mounted = count_pending_locations(
         brisbane_root=brisbane,
         staging_root=staging,
         is_brisbane_mounted=lambda: True,
+        cache=_gps_cache(tmp_path),
         read_exif=_reader(),
     )
     assert unmounted == 1  # staging only
     assert mounted == 2  # staging + Brisbane
+
+
+def test_count_pending_hits_cache_on_second_call(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    cache = _gps_cache(tmp_path)
+    reader = _CountingReader(_reader(gps_by_path={photo: "V"}))
+    first = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=reader,
+    )
+    second = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=reader,
+    )
+    assert first == 1
+    assert second == 1
+    assert reader.calls == 1  # the untouched folder was served from cache the second time
+
+
+def test_count_pending_recomputes_after_a_backfill(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    cache = _gps_cache(tmp_path)
+    gps_by_path: dict[Path, str | None] = {photo: "V"}
+    before = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=_reader(gps_by_path=gps_by_path),
+    )
+    photo.write_bytes(b"raw-a-with-gps")  # a real backfill adds bytes and flips V→A
+    gps_by_path[photo] = "A"
+    after = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=_reader(gps_by_path=gps_by_path),
+    )
+    assert before == 1
+    assert after == 0  # changed bytes → new signature → re-read sees the fix
+
+
+def test_count_pending_recomputes_when_a_date_gains_a_brisbane_copy(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    brisbane = tmp_path / "brisbane"
+    staged = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    mirrored = _photo(brisbane, _DATE_STR, "DSC0001.ARW", b"raw-a")  # same date, a Brisbane copy
+    cache = _gps_cache(tmp_path)
+    reader = _CountingReader(_reader(gps_by_path={staged: "V", mirrored: "V"}))
+    unmounted = count_pending_locations(
+        brisbane_root=brisbane,
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=reader,
+    )
+    calls_after_unmounted = reader.calls
+    mounted = count_pending_locations(
+        brisbane_root=brisbane,
+        staging_root=staging,
+        is_brisbane_mounted=lambda: True,
+        cache=cache,
+        read_exif=reader,
+    )
+    assert unmounted == 1  # one shoot, staging copy only
+    assert mounted == 1  # still one shoot (same date), now with the Brisbane copy too
+    assert reader.calls > calls_after_unmounted  # grown path set → new signature → re-read
+
+
+def test_count_pending_caches_all_unreadable_as_not_pending(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    photo = _photo(staging, _DATE_STR, "DSC0001.ARW", b"raw-a")
+    cache = _gps_cache(tmp_path)
+    reader = _CountingReader(_reader(unreadable=frozenset({photo})))
+    first = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=reader,
+    )
+    second = count_pending_locations(
+        brisbane_root=tmp_path / "brisbane",
+        staging_root=staging,
+        is_brisbane_mounted=lambda: False,
+        cache=cache,
+        read_exif=reader,
+    )
+    assert first == 0
+    assert second == 0
+    assert reader.calls == 1  # the not-pending verdict for an unreadable folder is cached too

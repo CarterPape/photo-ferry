@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import datetime
 import enum
+import functools
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from photo_ferry import exif, geocode, gps, hashing
+from photo_ferry import exif, geocode, gps, gps_status_cache, hashing
 from photo_ferry.ledger import Stage
 
 if TYPE_CHECKING:
@@ -130,17 +131,30 @@ def _enumerate_shoots(
     return shoots
 
 
+def _needs_location(
+    *,
+    paths: list[Path],
+    read_exif: Callable[[list[Path]], list[exif.ExifRecord]],
+) -> bool:
+    """Read a shoot's EXIF and return whether it still lacks a GPS fix (all-unreadable → not pending)."""
+    records = read_exif(paths)
+    return bool(records) and gps.shoot_needs_location(records)
+
+
 def count_pending_locations(
     *,
     brisbane_root: Path,
     staging_root: Path,
     is_brisbane_mounted: Callable[[], bool],
+    cache: gps_status_cache.GpsStatusCache,
     read_exif: Callable[[list[Path]], list[exif.ExifRecord]] = exif.read_exif,
 ) -> int:
     """
     Count shoots (across staging + mounted Brisbane) that still have no GPS fix.
 
     The number guard's "📍 N shoots need locations" banner reports. Reuses the same date-folder scan `run_locations` drains, so the count and the drain never disagree. An all-unreadable folder (`records` falsy) is *not* counted — it's a flagged anomaly the drain surfaces separately, not a "needs a location" shoot.
+
+    Each shoot's verdict is memoized in `cache` keyed on its files' stat signature (`gps_status_cache`), so an unchanged folder skips the expensive per-folder `read_exif` on the next guard wake. This makes the count a **write** path — it persists the disposable `gps-status.json` — not the pure read its name implies.
     """
     shoots = _enumerate_shoots(
         brisbane_root=brisbane_root,
@@ -149,8 +163,13 @@ def count_pending_locations(
     )
     return sum(
         1
-        for paths in shoots.values()
-        if (records := read_exif(paths)) and gps.shoot_needs_location(records)
+        for shoot_date, paths in shoots.items()
+        if gps_status_cache.verdict_for(
+            shoot_date.isoformat(),
+            paths,
+            cache=cache,
+            compute=functools.partial(_needs_location, paths=paths, read_exif=read_exif),
+        )
     )
 
 
