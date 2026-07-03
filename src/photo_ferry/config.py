@@ -34,6 +34,9 @@ _STAGING_DIR_NAME = "staging"
 _CACHE_FILENAME = "locations.json"
 """The recent-locations cache within the support dir (`geocode.LocationCache` owns no filename)."""
 
+_GPS_STATUS_CACHE_FILENAME = "gps-status.json"
+"""The GPS-status verdict cache within the support dir (`gps_status_cache` owns no filename)."""
+
 _LOCK_FILENAME = "guard.lock"
 """The single-instance lock within the support dir (`guard.single_instance` owns no filename)."""
 
@@ -57,6 +60,9 @@ class Paths:
 
     locations_cache_path: Path
     """The recent-locations cache, `support_dir / "locations.json"`; feeds `geocode.LocationCache.open`."""
+
+    gps_status_cache_path: Path
+    """The GPS-status verdict cache, `support_dir / "gps-status.json"`; feeds `gps_status_cache.GpsStatusCache.open`. Disposable/mtime-keyed — safe to delete to force a full re-scan."""
 
     lock_path: Path
     """The single-instance lock, `support_dir / "guard.lock"`; `guard.single_instance` creates it on first open."""
@@ -83,6 +89,7 @@ class Paths:
             db_path=support_dir / _DB_FILENAME,
             staging_root=support_dir / _STAGING_DIR_NAME,
             locations_cache_path=support_dir / _CACHE_FILENAME,
+            gps_status_cache_path=support_dir / _GPS_STATUS_CACHE_FILENAME,
             lock_path=support_dir / _LOCK_FILENAME,
             log_dir=library_dir / "Logs" / _APP_DIR_NAME,
             brisbane_root=volumes_dir / BRISBANE_LABEL,
