@@ -10,7 +10,17 @@ from __future__ import annotations
 
 import argparse
 
-from photo_ferry import config, flush, geocode, guard, identify, intake, locations, notify
+from photo_ferry import (
+    config,
+    flush,
+    geocode,
+    gps_status_cache,
+    guard,
+    identify,
+    intake,
+    locations,
+    notify,
+)
 from photo_ferry.anomaly import open_anomaly_sink
 from photo_ferry.ledger import Ledger
 
@@ -76,6 +86,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:  # pragma: no cover - wires the
                         brisbane_root=paths.brisbane_root,
                         staging_root=paths.staging_root,
                         is_brisbane_mounted=probe,
+                        cache=gps_status_cache.GpsStatusCache.open(paths.gps_status_cache_path),
                     ),
                     poster=notify.post_via_osascript,
                 )

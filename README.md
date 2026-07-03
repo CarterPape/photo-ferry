@@ -6,6 +6,8 @@ A macOS background service that ferries bird photos from the camera's MicroSD ca
 
 photo-ferry is driven by a **LaunchAgent** that wakes on a volume mount (`StartOnMount`). Each wake runs `photo-ferry guard`, which dispatches by what's present: it empties the card if the `Anhinga` card is mounted (**intake**), drains internal-SSD staging onto `Brisbane` if `Brisbane` is mounted (**flush**), then posts a macOS banner summarizing what happened. A single-instance lock keeps a mount storm from spawning overlapping runs.
 
+The banner also reports how many shoots still need a location (📍). Computing that count means checking every shoot across staging and mounted `Brisbane` for a GPS fix, so to keep repeat wakes fast each shoot's verdict is memoized in a **disposable** cache at `~/Library/Application Support/photo-ferry/gps-status.json`, keyed on the files' stat metadata — a changed folder (including one a location backfill just edited) recomputes automatically. Delete that file to force a full re-scan; it's safe to remove at any time.
+
 ## CLI
 
 ```sh
