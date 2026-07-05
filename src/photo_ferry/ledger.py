@@ -1,9 +1,9 @@
 """
 The hash-keyed, permanently-retained provenance ledger (SQLite).
 
-The ledger is the one component that knows "what stage is each file in." It is keyed by each photo's content hash, **rows are never deleted** (retained forever as the primary file-provenance record — see `pape-docs/0004`), and it stamps one timestamp column per lifecycle stage. Querying by hash or `DSC####` reconstructs a file's whole journey: card → staging → Brisbane → verified.
+The ledger is the one component that knows "what stage is each file in." It is keyed by each photo's content hash, **rows are never deleted** (retained forever as the primary file-provenance record), and it stamps one timestamp column per lifecycle stage. Querying by hash or `DSC####` reconstructs a file's whole journey: card → staging → destination → verified.
 
-It's SQLite — a single file, but indexed and paged — chosen over a flat file because the tool handles thousands of files a month retained for years; you query rows, never load the lot. This module is pure data + transitions; it does no filesystem copy/delete and holds no pump logic. The db path is injected (the `~/Library/Application Support` resolver belongs to a later `guard`/`config` bite).
+It's SQLite — a single file, but indexed and paged — chosen over a flat file because the tool handles thousands of files a month retained for years; you query rows, never load the lot. This module is pure data + transitions; it does no filesystem copy/delete and holds no pump logic. The db path is injected (the `~/Library/Application Support` resolver belongs to `config`).
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ class Stage(enum.StrEnum):
     DISCOVERED = "discovered"
     STAGED = "staged"
     STAGED_VERIFIED = "staged_verified"
-    BRISBANE = "brisbane"
-    BRISBANE_VERIFIED = "brisbane_verified"
+    DESTINATION = "destination"
+    DESTINATION_VERIFIED = "destination_verified"
     CARD_DELETED = "card_deleted"
     FLAGGED = "flagged"
 
@@ -56,8 +56,8 @@ class LedgerEntry:
     discovered_at: datetime.datetime
     staged_at: datetime.datetime | None = None
     staged_verified_at: datetime.datetime | None = None
-    brisbane_at: datetime.datetime | None = None
-    brisbane_verified_at: datetime.datetime | None = None
+    destination_at: datetime.datetime | None = None
+    destination_verified_at: datetime.datetime | None = None
     card_deleted_at: datetime.datetime | None = None
     flagged_at: datetime.datetime | None = None
 
@@ -72,8 +72,8 @@ CREATE TABLE IF NOT EXISTS files (
     discovered_at        TEXT NOT NULL,
     staged_at            TEXT,
     staged_verified_at   TEXT,
-    brisbane_at          TEXT,
-    brisbane_verified_at TEXT,
+    destination_at          TEXT,
+    destination_verified_at TEXT,
     card_deleted_at      TEXT,
     flagged_at           TEXT
 );
@@ -97,9 +97,9 @@ def _row_to_entry(row: sqlite3.Row) -> LedgerEntry:
         discovered_at=parse(row["discovered_at"]),
         staged_at=parse(row["staged_at"]) if row["staged_at"] else None,
         staged_verified_at=parse(row["staged_verified_at"]) if row["staged_verified_at"] else None,
-        brisbane_at=parse(row["brisbane_at"]) if row["brisbane_at"] else None,
-        brisbane_verified_at=parse(row["brisbane_verified_at"])
-        if row["brisbane_verified_at"]
+        destination_at=parse(row["destination_at"]) if row["destination_at"] else None,
+        destination_verified_at=parse(row["destination_verified_at"])
+        if row["destination_verified_at"]
         else None,
         card_deleted_at=parse(row["card_deleted_at"]) if row["card_deleted_at"] else None,
         flagged_at=parse(row["flagged_at"]) if row["flagged_at"] else None,
@@ -228,16 +228,16 @@ class Ledger:
             ).fetchall()
         return [_row_to_entry(row) for row in rows]
 
-    def hashes_on_brisbane(self, capture_date: datetime.date) -> set[str]:
+    def hashes_on_destination(self, capture_date: datetime.date) -> set[str]:
         """
-        Return the hashes for a capture date already verified-present on Brisbane.
+        Return the hashes for a capture date already verified-present on the destination.
 
-        The flush pump uses this to merge-by-hash, so a date that partly landed on Brisbane before staging took the rest isn't recopied. The projection is the as-shot `content_hash` — photo-ferry never edits a delivered file (GPS backfill is a separate tool that only touches fully-flushed Brisbane files), so a file's on-disk bytes always hash to its as-shot identity.
+        The flush pump uses this to merge-by-hash, so a date that partly landed on the destination before staging took the rest isn't recopied. The projection is the as-shot `content_hash` — photo-ferry never edits a delivered file, so a file's on-disk bytes always hash to its as-shot identity.
         """
         rows = self._conn.execute(
             """
             SELECT content_hash FROM files
-            WHERE capture_date = ? AND brisbane_verified_at IS NOT NULL
+            WHERE capture_date = ? AND destination_verified_at IS NOT NULL
             """,
             (capture_date.isoformat(),),
         ).fetchall()

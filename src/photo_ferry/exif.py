@@ -1,9 +1,9 @@
 """
 Batch-read the EXIF photo-ferry needs: capture time.
 
-The one integration boundary in the foundation — it shells out to `exiftool` (via `pyexiftool`) over a single persistent process for the whole batch. It reads only `DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder. (GPS-fix detection lives in the separate `photo-locations` project now — see `pape-docs/0012`.)
+The one integration boundary in the foundation — it shells out to `exiftool` (via `pyexiftool`) over a single persistent process for the whole batch. It reads only `DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder.
 
-⚠️ Capture time is kept **naive local wall-clock** — exactly as the camera wrote it. We never `.astimezone(UTC)` it: coercing a naive evening timestamp through the host's local zone to UTC rolls it into the next calendar day and files it under the wrong date. That is a real, shipped bug in the sibling project (`bird-photo-processor` pape-doc `0199`); photo-ferry must not repeat it.
+⚠️ Capture time is kept **naive local wall-clock** — exactly as the camera wrote it. We never `.astimezone(UTC)` it: coercing a naive evening timestamp through the host's local zone to UTC rolls it into the next calendar day and files it under the wrong date.
 """
 
 from __future__ import annotations

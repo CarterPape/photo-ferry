@@ -74,10 +74,10 @@ def test_mark_stage_sets_timestamp(tmp_path: Path) -> None:
     with _open(tmp_path) as ledger:
         _discover(ledger)
         when = datetime.datetime(2024, 6, 16, 9, 30, tzinfo=_UTC)
-        ledger.mark_stage("hash-abc", Stage.BRISBANE_VERIFIED, at=when)
+        ledger.mark_stage("hash-abc", Stage.DESTINATION_VERIFIED, at=when)
         entry = ledger.get_by_hash("hash-abc")
         assert entry is not None
-        assert entry.brisbane_verified_at == when
+        assert entry.destination_verified_at == when
 
 
 def test_mark_stage_is_first_write_wins(tmp_path: Path) -> None:
@@ -130,15 +130,15 @@ def test_find_by_dsc_unknown_returns_empty(tmp_path: Path) -> None:
         assert ledger.find_by_dsc("DSC99999") == []
 
 
-def test_hashes_on_brisbane_only_counts_verified(tmp_path: Path) -> None:
+def test_hashes_on_destination_only_counts_verified(tmp_path: Path) -> None:
     date = datetime.date(2024, 6, 15)
     with _open(tmp_path) as ledger:
         _discover(ledger, content_hash="landed", capture_date=date)
         _discover(ledger, content_hash="in-flight", capture_date=date)
         _discover(ledger, content_hash="other-day", capture_date=datetime.date(2024, 6, 16))
-        ledger.mark_stage("landed", Stage.BRISBANE_VERIFIED)
-        ledger.mark_stage("other-day", Stage.BRISBANE_VERIFIED)
-        assert ledger.hashes_on_brisbane(date) == {"landed"}
+        ledger.mark_stage("landed", Stage.DESTINATION_VERIFIED)
+        ledger.mark_stage("other-day", Stage.DESTINATION_VERIFIED)
+        assert ledger.hashes_on_destination(date) == {"landed"}
 
 
 def test_rows_are_retained_across_reopen(tmp_path: Path) -> None:

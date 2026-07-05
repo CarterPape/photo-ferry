@@ -1,9 +1,9 @@
 """
 The thin append-only anomaly log — only what the ledger structurally can't hold.
 
-The retained ledger (`pape-docs/0004`) covers the happy path completely, so this sink records *only* the rare forensic detail the ledger can't: a verify-mismatch's diverging hashes and retry count, a name collision, an unreadable file left behind, and outright errors. It's one JSON object per line over stdlib `logging` + `RotatingFileHandler` — zero extra dependencies, rotation as a precautionary backstop (anomalies are rare by nature). It knows nothing about pump logic and imports nothing from the pumps; `intake` is merely its first caller.
+The retained ledger covers the happy path completely, so this sink records *only* the rare forensic detail the ledger can't: a verify-mismatch's diverging hashes and retry count, a name collision, an unreadable file left behind, and outright errors. It's one JSON object per line over stdlib `logging` + `RotatingFileHandler` — zero extra dependencies, rotation as a precautionary backstop (anomalies are rare by nature). It knows nothing about pump logic and imports nothing from the pumps; `intake` is merely its first caller.
 
-The log directory is **injected** (the `~/Library/Logs/photo-ferry/` resolver belongs to the later `guard`/`config` bite), so this is hermetically testable against a `tmp_path`. The clock is injected too, so each record's `ts` is deterministic under test.
+The log directory is **injected** (the `~/Library/Logs/photo-ferry/` resolver belongs to `config`), so this is hermetically testable against a `tmp_path`. The clock is injected too, so each record's `ts` is deterministic under test.
 """
 
 from __future__ import annotations

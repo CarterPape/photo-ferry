@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 _CAPTURE = datetime.datetime(2024, 6, 15, 21, 0, 1)  # noqa: DTZ001 - naive on purpose
 _FRAGMENT = ("2024", "06", "2024-06-15")
 _FIXED = datetime.datetime(2024, 6, 15, 12, 0, tzinfo=datetime.UTC)
+_CARD_LABEL = "TestCard"
+_RAW_EXT = ".arw"
 
 
 def _clock() -> datetime.datetime:
@@ -28,8 +30,8 @@ def _clock() -> datetime.datetime:
 
 
 def _make_card(tmp_path: Path, files: dict[str, bytes]) -> tuple[Path, dict[str, Path]]:
-    """Build a fake Anhinga card; `files` maps a `DCIM/`-relative path to its bytes."""
-    card = tmp_path / "Anhinga"
+    """Build a fake camera card; `files` maps a `DCIM/`-relative path to its bytes."""
+    card = tmp_path / _CARD_LABEL
     paths: dict[str, Path] = {}
     for relname, content in files.items():
         path = card / "DCIM" / relname
@@ -125,16 +127,18 @@ def _hash(path: Path) -> str:
     return hashing.hash_file(path)
 
 
-def test_brisbane_path(tmp_path: Path) -> None:
+def test_destination_path(tmp_path: Path) -> None:
     card, paths = _make_card(tmp_path, {"100/DSC01234.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -143,28 +147,30 @@ def test_brisbane_path(tmp_path: Path) -> None:
         entry = ledger.get_by_hash(_hash_of(b"photo-1"))
     sink.close()
 
-    dst = tmp_path / "brisbane" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC01234.ARW"
-    assert result.to_brisbane == 1
+    dst = tmp_path / "destination" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC01234.ARW"
+    assert result.to_destination == 1
     assert result.enumerated == 1
     assert result.ejected is True
     assert eject.calls == [card]
     assert dst.read_bytes() == b"photo-1"
     assert not paths["100/DSC01234.ARW"].exists()  # deleted from the card
     assert entry is not None
-    assert entry.brisbane_verified_at is not None
+    assert entry.destination_verified_at is not None
     assert entry.card_deleted_at is not None
 
 
-def test_staging_path_when_brisbane_absent(tmp_path: Path) -> None:
+def test_staging_path_when_destination_absent(tmp_path: Path) -> None:
     card, paths = _make_card(tmp_path, {"100/DSC01234.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: False,
+            is_destination_mounted=lambda: False,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -182,16 +188,18 @@ def test_staging_path_when_brisbane_absent(tmp_path: Path) -> None:
     assert entry.staged_verified_at is not None
 
 
-def test_brisbane_yanked_mid_run(tmp_path: Path) -> None:
+def test_destination_yanked_mid_run(tmp_path: Path) -> None:
     card, paths = _make_card(tmp_path, {"100/DSC0001.ARW": b"first", "100/DSC0002.ARW": b"second"})
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=_MountSeq([True, False]),  # yanked after the first file
+            is_destination_mounted=_MountSeq([True, False]),  # yanked after the first file
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -199,10 +207,10 @@ def test_brisbane_yanked_mid_run(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.to_staging == 1
     assert result.ejected is True
-    assert (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
+    assert (tmp_path / "destination").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
     assert (tmp_path / "staging").joinpath(*_FRAGMENT, "DSC0002.ARW").exists()
     assert not paths["100/DSC0001.ARW"].exists()
     assert not paths["100/DSC0002.ARW"].exists()
@@ -214,10 +222,12 @@ def test_mismatch_retries_then_flags(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -246,10 +256,12 @@ def test_transient_copy_failure_recovers(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -258,7 +270,7 @@ def test_transient_copy_failure_recovers(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert flaky.calls == 2
     assert result.flagged == 0
     assert not paths["100/DSC0001.ARW"].exists()
@@ -271,10 +283,12 @@ def test_dry_run_copies_but_never_deletes_or_ejects(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -284,14 +298,14 @@ def test_dry_run_copies_but_never_deletes_or_ejects(tmp_path: Path) -> None:
         entry = ledger.get_by_hash(_hash_of(b"photo-1"))
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.dry_run is True
     assert result.ejected is False
     assert eject.calls == []
     assert paths["100/DSC0001.ARW"].exists()  # still on the card
-    assert (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()  # copy made
+    assert (tmp_path / "destination").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()  # copy made
     assert entry is not None
-    assert entry.brisbane_verified_at is not None  # the copy genuinely verified
+    assert entry.destination_verified_at is not None  # the copy genuinely verified
     assert entry.card_deleted_at is None  # but the card was never touched
 
 
@@ -317,10 +331,12 @@ def test_resume_skips_copy_when_verified_copy_present(tmp_path: Path) -> None:
 
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,  # ignored — resume trusts where it already landed
+            is_destination_mounted=lambda: True,  # ignored — resume trusts where it already landed
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -334,7 +350,7 @@ def test_resume_skips_copy_when_verified_copy_present(tmp_path: Path) -> None:
     assert not paths["100/DSC0001.ARW"].exists()  # re-verified, then deleted
 
 
-def test_resume_skips_copy_when_brisbane_verified(tmp_path: Path) -> None:
+def test_resume_skips_copy_when_destination_verified(tmp_path: Path) -> None:
     card, paths = _make_card(tmp_path, {"100/DSC0001.ARW": b"photo-1"})
     content_hash = _hash_of(b"photo-1")
     spy = _SpyCopy()
@@ -347,16 +363,20 @@ def test_resume_skips_copy_when_brisbane_verified(tmp_path: Path) -> None:
             capture_date=_CAPTURE.date(),
             byte_size=len(b"photo-1"),
         )
-        ledger.mark_stage(content_hash, Stage.BRISBANE_VERIFIED)
-        landed = tmp_path / "brisbane" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
+        ledger.mark_stage(content_hash, Stage.DESTINATION_VERIFIED)
+        landed = (
+            tmp_path / "destination" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
+        )
         landed.parent.mkdir(parents=True)
         landed.write_bytes(b"photo-1")
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: False,  # resume trusts where it landed, not the mount
+            is_destination_mounted=lambda: False,  # resume trusts where it landed, not the mount
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -366,7 +386,7 @@ def test_resume_skips_copy_when_brisbane_verified(tmp_path: Path) -> None:
     sink.close()
 
     assert spy.calls == 0
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert not paths["100/DSC0001.ARW"].exists()
 
 
@@ -387,10 +407,12 @@ def test_resume_recopies_when_prior_copy_missing(tmp_path: Path) -> None:
         # ...but the staged copy is gone, so intake must re-copy to the current target.
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -400,8 +422,8 @@ def test_resume_recopies_when_prior_copy_missing(tmp_path: Path) -> None:
     sink.close()
 
     assert spy.calls == 1
-    assert result.to_brisbane == 1
-    assert (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
+    assert result.to_destination == 1
+    assert (tmp_path / "destination").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
 
 
 def test_resume_with_corrupted_prior_copy_flags_collision(tmp_path: Path) -> None:
@@ -422,10 +444,12 @@ def test_resume_with_corrupted_prior_copy_flags_collision(tmp_path: Path) -> Non
         staged.write_bytes(b"CORRUPTED")  # prior copy no longer matches
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: False,  # fresh target lands on the same staging path
+            is_destination_mounted=lambda: False,  # fresh target lands on the same staging path
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -443,16 +467,18 @@ def test_adopts_matching_existing_copy_without_recopy(tmp_path: Path) -> None:
     card, paths = _make_card(tmp_path, {"100/DSC0001.ARW": b"photo-1"})
     spy = _SpyCopy()
     sink, eject = _sink(tmp_path), _Eject()
-    dst = tmp_path / "brisbane" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
+    dst = tmp_path / "destination" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
     dst.parent.mkdir(parents=True)
     dst.write_bytes(b"photo-1")
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -462,7 +488,7 @@ def test_adopts_matching_existing_copy_without_recopy(tmp_path: Path) -> None:
     sink.close()
 
     assert spy.calls == 0  # adopted the existing copy
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert not paths["100/DSC0001.ARW"].exists()
 
 
@@ -472,10 +498,12 @@ def test_unreadable_file_is_left_on_card(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(unreadable={"DSC9999.ARW"}),
@@ -485,7 +513,7 @@ def test_unreadable_file_is_left_on_card(tmp_path: Path) -> None:
 
     assert result.enumerated == 2
     assert result.unreadable == 1
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.ejected is False  # a leftover file blocks the eject
     assert eject.calls == []
     assert paths["100/DSC9999.ARW"].exists()  # the undated file stays put
@@ -499,10 +527,12 @@ def test_empty_card_is_a_noop(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=lambda _paths: [],
@@ -524,10 +554,12 @@ def test_distinct_files_same_name_flag_a_collision(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -535,7 +567,7 @@ def test_distinct_files_same_name_flag_a_collision(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert result.to_brisbane == 1  # the first file landed
+    assert result.to_destination == 1  # the first file landed
     assert result.flagged == 1  # the second collided
     assert result.ejected is False
     assert _events(tmp_path) == ["collision"]
@@ -552,10 +584,12 @@ def test_sweep_removes_empty_dcim_session_subfolders_after_a_clean_ferry(tmp_pat
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -575,10 +609,12 @@ def test_sweep_keeps_a_session_folder_that_still_holds_a_file(tmp_path: Path) ->
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(unreadable={"DSC02.ARW"}),
@@ -597,10 +633,12 @@ def test_dry_run_leaves_every_dcim_session_subfolder(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         run_intake(
             card_volume=card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -613,17 +651,19 @@ def test_dry_run_leaves_every_dcim_session_subfolder(tmp_path: Path) -> None:
     assert (card / "DCIM" / "100MSDCF").is_dir()  # ...and its husk
 
 
-def test_non_anhinga_volume_is_ignored(tmp_path: Path) -> None:
-    not_card = tmp_path / "Anhinga"  # right name, but no DCIM/ → not the card
+def test_non_card_volume_is_ignored(tmp_path: Path) -> None:
+    not_card = tmp_path / _CARD_LABEL  # right name, but no DCIM/ → not the card
     not_card.mkdir()
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_intake(
             card_volume=not_card,
+            card_label=_CARD_LABEL,
+            raw_extension=_RAW_EXT,
             staging_root=tmp_path / "staging",
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             read_exif=_reader(),
@@ -647,7 +687,7 @@ def _zero_result(*, dry_run: bool) -> object:
     return IntakeResult(
         enumerated=0,
         unreadable=0,
-        to_brisbane=0,
+        to_destination=0,
         to_staging=0,
         flagged=0,
         flagged_hashes=(),

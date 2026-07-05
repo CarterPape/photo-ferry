@@ -1,7 +1,7 @@
 """
 Post photo-ferry's macOS desktop notifications — the ferry's only user-facing status surface.
 
-The pumps run headless on a volume mount (`pape-docs/0003`, "Trigger and gating"), so a banner is how Carter learns what happened without watching a terminal: a **completion/failure summary** after a ferry wake (✅ when everything verified, ⚠️ when a file was left behind for a look). The `guard` calls this after dispatching the pumps.
+The pumps run headless on a volume mount, so a banner is how you learn what happened without watching a terminal: a **completion/failure summary** after a ferry wake (✅ when everything verified, ⚠️ when a file was left behind for a look). The `guard` calls this after dispatching the pumps.
 
 Same injection discipline as the rest of the project: the message *formatting* is pure and hermetically tested, and the one impure boundary — handing a title + body to macOS via **`osascript`** — is isolated in `post_via_osascript` (`# pragma: no cover`, the `intake.real_eject` precedent). `osascript` is the pragmatic poster for a background LaunchAgent: dependency-free, and unlike `UNUserNotificationCenter` it needs no bundled `.app` with a bundle id (which a bare console script hasn't got).
 
@@ -33,15 +33,15 @@ def ferry_summary(*, delivered: int, staged: int, flagged: int) -> Notification:
     """
     Summarize one ferry wake as a single ✅/⚠️ banner — the icon flips to ⚠️ iff anything flagged.
 
-    `delivered` counts files verified onto Brisbane, `staged` files held in internal-SSD staging awaiting flush, `flagged` files left behind for a look. `staged`/`flagged` clauses appear only when nonzero, so a clean Brisbane-direct run reads simply "✅ Ferried N to Brisbane". `guard` maps the pump results to these scalars (intake → delivered=to_brisbane, staged=to_staging; flush → delivered=to_brisbane+deduped, staged=0).
+    `delivered` counts files verified onto the destination drive, `staged` files held in internal-disk staging awaiting flush, `flagged` files left behind for a look. `staged`/`flagged` clauses appear only when nonzero, so a clean drive-direct run reads simply "✅ Ferried N". `guard` maps the pump results to these scalars (intake → delivered=to_destination, staged=to_staging; flush → delivered=to_destination+deduped, staged=0).
     """
     icon = "⚠️" if flagged else "✅"
-    parts = [f"{delivered} to Brisbane"]
+    parts = [f"Ferried {delivered}"]
     if staged:
         parts.append(f"{staged} staged")
     if flagged:
         parts.append(f"{flagged} flagged")
-    return Notification(title=_TITLE, body=f"{icon} Ferried " + ", ".join(parts))
+    return Notification(title=_TITLE, body=f"{icon} " + ", ".join(parts))
 
 
 def post_via_osascript(

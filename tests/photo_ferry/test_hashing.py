@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def test_hash_file_matches_hashlib(tmp_path: Path) -> None:
-    data = b"a bird in the hand\n" * 1000
+    data = b"some bytes to hash\n" * 1000
     f = tmp_path / "DSC00001.ARW"
     f.write_bytes(data)
     assert hashing.hash_file(f) == hashlib.blake2b(data).hexdigest()

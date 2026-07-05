@@ -15,11 +15,11 @@ if TYPE_CHECKING:
     from photo_ferry.notify import Notification
 
 
-def _intake(*, to_brisbane: int = 0, to_staging: int = 0, flagged: int = 0) -> IntakeResult:
+def _intake(*, to_destination: int = 0, to_staging: int = 0, flagged: int = 0) -> IntakeResult:
     return IntakeResult(
-        enumerated=to_brisbane + to_staging + flagged,
+        enumerated=to_destination + to_staging + flagged,
         unreadable=0,
-        to_brisbane=to_brisbane,
+        to_destination=to_destination,
         to_staging=to_staging,
         flagged=flagged,
         flagged_hashes=(),
@@ -28,10 +28,10 @@ def _intake(*, to_brisbane: int = 0, to_staging: int = 0, flagged: int = 0) -> I
     )
 
 
-def _flush(*, to_brisbane: int = 0, deduped: int = 0, flagged: int = 0) -> FlushResult:
+def _flush(*, to_destination: int = 0, deduped: int = 0, flagged: int = 0) -> FlushResult:
     return FlushResult(
-        enumerated=to_brisbane + deduped + flagged,
-        to_brisbane=to_brisbane,
+        enumerated=to_destination + deduped + flagged,
+        to_destination=to_destination,
         deduped=deduped,
         flagged=flagged,
         flagged_hashes=(),
@@ -63,67 +63,67 @@ def test_card_only_posts_intake() -> None:
     poster = _SpyPoster()
     result = run_guard(
         is_card_present=lambda: True,
-        is_brisbane_mounted=lambda: False,
-        run_intake=lambda: _intake(to_brisbane=3, to_staging=1),
-        run_flush=_never_pump,  # Brisbane absent — flush must not run
+        is_destination_mounted=lambda: False,
+        run_intake=lambda: _intake(to_destination=3, to_staging=1),
+        run_flush=_never_pump,  # destination absent — flush must not run
         poster=poster,
     )
     assert result.ran_intake is True
     assert result.ran_flush is False
     assert result.flush is None
     assert result.notifications_posted == 1
-    assert poster.bodies == ["✅ Ferried 3 to Brisbane, 1 staged"]
+    assert poster.bodies == ["✅ Ferried 3, 1 staged"]
 
 
-def test_brisbane_only_posts_flush() -> None:
+def test_destination_only_posts_flush() -> None:
     poster = _SpyPoster()
     result = run_guard(
         is_card_present=lambda: False,
-        is_brisbane_mounted=lambda: True,
+        is_destination_mounted=lambda: True,
         run_intake=_never_pump,  # card absent — intake must not run
-        run_flush=lambda: _flush(to_brisbane=5, deduped=2),
+        run_flush=lambda: _flush(to_destination=5, deduped=2),
         poster=poster,
     )
     assert result.ran_intake is False
     assert result.ran_flush is True
     assert result.intake is None
     assert result.notifications_posted == 1
-    assert poster.bodies == ["✅ Ferried 7 to Brisbane"]  # to_brisbane + deduped
+    assert poster.bodies == ["✅ Ferried 7"]  # to_destination + deduped
 
 
 def test_both_pumps_run_post_one_coalesced_banner() -> None:
     poster = _SpyPoster()
     result = run_guard(
         is_card_present=lambda: True,
-        is_brisbane_mounted=lambda: True,
-        run_intake=lambda: _intake(to_brisbane=2),
-        run_flush=lambda: _flush(to_brisbane=1),
+        is_destination_mounted=lambda: True,
+        run_intake=lambda: _intake(to_destination=2),
+        run_flush=lambda: _flush(to_destination=1),
         poster=poster,
     )
     assert result.ran_intake is True
     assert result.ran_flush is True
     assert result.notifications_posted == 1  # one wake → one banner, not one per pump
-    assert poster.bodies == ["✅ Ferried 3 to Brisbane"]  # 2 (intake) + 1 (flush)
+    assert poster.bodies == ["✅ Ferried 3"]  # 2 (intake) + 1 (flush)
 
 
 def test_both_pumps_coalesce_staged_and_flagged_across_the_two() -> None:
     poster = _SpyPoster()
     run_guard(
         is_card_present=lambda: True,
-        is_brisbane_mounted=lambda: True,
-        run_intake=lambda: _intake(to_brisbane=2, to_staging=1, flagged=1),
-        run_flush=lambda: _flush(to_brisbane=1, deduped=1, flagged=1),
+        is_destination_mounted=lambda: True,
+        run_intake=lambda: _intake(to_destination=2, to_staging=1, flagged=1),
+        run_flush=lambda: _flush(to_destination=1, deduped=1, flagged=1),
         poster=poster,
     )
     # delivered = 2 + (1 + 1 dedup); staged from intake; flagged summed → ⚠️ across both pumps.
-    assert poster.bodies == ["⚠️ Ferried 4 to Brisbane, 1 staged, 2 flagged"]
+    assert poster.bodies == ["⚠️ Ferried 4, 1 staged, 2 flagged"]
 
 
 def test_neither_present_runs_nothing_and_posts_nothing() -> None:
     poster = _SpyPoster()
     result = run_guard(
         is_card_present=lambda: False,
-        is_brisbane_mounted=lambda: False,
+        is_destination_mounted=lambda: False,
         run_intake=_never_pump,
         run_flush=_never_pump,
         poster=poster,
@@ -140,12 +140,12 @@ def test_flagged_intake_posts_a_warning_banner() -> None:
     poster = _SpyPoster()
     run_guard(
         is_card_present=lambda: True,
-        is_brisbane_mounted=lambda: False,
-        run_intake=lambda: _intake(to_brisbane=4, flagged=2),
+        is_destination_mounted=lambda: False,
+        run_intake=lambda: _intake(to_destination=4, flagged=2),
         run_flush=_never_pump,
         poster=poster,
     )
-    assert poster.bodies == ["⚠️ Ferried 4 to Brisbane, 2 flagged"]
+    assert poster.bodies == ["⚠️ Ferried 4, 2 flagged"]
 
 
 def test_single_instance_acquires_creates_and_releases(tmp_path: Path) -> None:

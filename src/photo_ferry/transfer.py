@@ -1,7 +1,7 @@
 """
 The copy → verify-by-hash → retry primitive shared by both pumps.
 
-Intake (card→target) and flush (staging→Brisbane) need the identical inner loop: copy a source onto a destination, verify the copy is byte-for-byte identical by content hash, and retry a few times before giving up. This module is that one thing — the hash-verified transfer *attempt* — with zero knowledge of which disks are involved, the ledger's stages, or what to do on failure. The callers own routing, the ledger, and the isolate-and-flag policy; this just answers "did the copy prove out?".
+Intake (card→target) and flush (staging→destination) need the identical inner loop: copy a source onto a destination, verify the copy is byte-for-byte identical by content hash, and retry a few times before giving up. This module is that one thing — the hash-verified transfer *attempt* — with zero knowledge of which disks are involved, the ledger's stages, or what to do on failure. The callers own routing, the ledger, and the isolate-and-flag policy; this just answers "did the copy prove out?".
 
 The verify re-hashes the *source* on every pass — a deliberate fresh integrity read immediately before any delete the caller may do, never waste.
 """

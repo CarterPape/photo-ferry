@@ -1,7 +1,7 @@
 """
 photo-ferry's command-line entrypoint — the top-level parser and the real-boundary wiring.
 
-One subcommand: `guard` (the LaunchAgent entrypoint — dispatch to the pumps by what's mounted, hold the single-instance lock, post the `notify` banners). It resolves `config.Paths.default()`, materializes the local dirs, binds the real OS boundaries (`intake.make_brisbane_probe`, `intake.real_eject`, `notify.post_via_osascript`), opens the ledger and anomaly sink, and hands the pure `guard.run_guard` core its injected collaborators.
+One subcommand: `guard` (the LaunchAgent entrypoint — dispatch to the pumps by what's mounted, hold the single-instance lock, post the `notify` banners). It loads the per-machine `Settings`, resolves `config.Paths.default(settings)`, materializes the local dirs, binds the real OS boundaries (`intake.make_destination_probe`, `intake.real_eject`, `notify.post_via_osascript`), opens the ledger and anomaly sink, and hands the pure `guard.run_guard` core its injected collaborators.
 
 This module is *only* that impure wiring — every function is `# pragma: no cover`. The testable logic lives in `guard.run_guard` and the pumps; here we just plug the real world into their seams. `[project.scripts]` points `photo-ferry` at `main`.
 """
@@ -20,13 +20,15 @@ from photo_ferry import (
 )
 from photo_ferry.anomaly import open_anomaly_sink
 from photo_ferry.ledger import Ledger
+from photo_ferry.settings import Settings
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:  # pragma: no cover - wires the real OS boundaries
     """Dispatch to the pumps by presence under the single-instance lock (`photo-ferry guard`)."""
-    paths = config.Paths.default()
+    settings = Settings.load(config.default_config_path())
+    paths = config.Paths.default(settings)
     paths.ensure_local_dirs()
-    probe = intake.make_brisbane_probe(paths.brisbane_root)
+    probe = intake.make_destination_probe(paths.dest_root)
     sink = open_anomaly_sink(paths.log_dir)
     try:
         with guard.single_instance(paths.lock_path) as acquired:
@@ -34,23 +36,28 @@ def _cmd_guard(args: argparse.Namespace) -> int:  # pragma: no cover - wires the
                 return 0  # another guard run is already in progress
             with Ledger.open(paths.db_path) as ledger:
                 guard.run_guard(
-                    is_card_present=lambda: identify.is_anhinga(paths.card_volume),
-                    is_brisbane_mounted=probe,
+                    is_card_present=lambda: identify.is_camera_card(
+                        paths.card_volume, settings.card_volume_label
+                    ),
+                    is_destination_mounted=probe,
                     run_intake=lambda: intake.run_intake(
                         card_volume=paths.card_volume,
+                        card_label=settings.card_volume_label,
+                        raw_extension=settings.raw_extension,
                         staging_root=paths.staging_root,
-                        brisbane_root=paths.brisbane_dest,
+                        destination_root=paths.dest_dir,
                         ledger=ledger,
-                        is_brisbane_mounted=probe,
+                        is_destination_mounted=probe,
                         eject=intake.real_eject,
                         anomaly=sink,
                         dry_run=args.dry_run,
                     ),
                     run_flush=lambda: flush.run_flush(
                         staging_root=paths.staging_root,
-                        brisbane_root=paths.brisbane_dest,
+                        destination_root=paths.dest_dir,
+                        raw_extension=settings.raw_extension,
                         ledger=ledger,
-                        is_brisbane_mounted=probe,
+                        is_destination_mounted=probe,
                         eject=intake.real_eject,
                         anomaly=sink,
                         dry_run=args.dry_run,

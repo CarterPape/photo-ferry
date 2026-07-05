@@ -1,13 +1,13 @@
 """
-The flush pump — drain internal-SSD staging onto Brisbane, hash-verified.
+The flush pump — drain internal-disk staging onto the destination drive, hash-verified.
 
-Intake empties the card onto whichever durable target is present *right now*; when Brisbane is absent (or yanked mid-run), files land in internal-SSD **staging** instead. This second, independent pump drains that staging tier onto Brisbane whenever Brisbane appears. The two pumps never talk to each other — they coordinate only through the ledger and the filesystem (`pape-docs/0003`).
+Intake empties the card onto whichever durable target is present *right now*; when the destination drive is absent (or yanked mid-run), files land in internal-disk **staging** instead. This second, independent pump drains that staging tier onto the drive whenever it appears. The two pumps never talk to each other — they coordinate only through the ledger and the filesystem.
 
-For each staged `.ARW` (intake filed them under `<YYYY>/<MM>/YYYY-MM-DD/`): copy it into Brisbane's matching date folder, verify the copy by full-content hash on both sides, and **only once verified, delete it from staging** — the same load-bearing safety invariant intake applies at the card hop, now applied at the staging hop. A date that *partly* landed on Brisbane already (intake started against Brisbane, then it was yanked, and the rest spilled to staging) is **merged by hash**: a staged file whose content already lives verified on Brisbane is dropped from staging, never recopied (`ledger.hashes_on_brisbane`). When staging is fully drained, eject Brisbane — configurable (`eject_when_drained`, default on), since plug-in-walk-away is the spirit but Brisbane may stay mounted for other uses.
+For each staged file (intake filed them under `<YYYY>/<MM>/YYYY-MM-DD/`): copy it into the drive's matching date folder, verify the copy by full-content hash on both sides, and **only once verified, delete it from staging** — the same load-bearing safety invariant intake applies at the card hop, now applied at the staging hop. A date that *partly* landed on the drive already (intake started against the drive, then it was yanked, and the rest spilled to staging) is **merged by hash**: a staged file whose content already lives verified on the drive is dropped from staging, never recopied (`ledger.hashes_on_destination`). When staging is fully drained, eject the drive — configurable (`eject_when_drained`, default on), since plug-in-walk-away is the spirit but the drive may stay mounted for other uses.
 
-Per-file isolation mirrors intake: a copy that won't verify, or a name collision against *distinct* content already on Brisbane, leaves the **staged** file in place (it's the safe copy until Brisbane has it), flags it in the ledger, logs the `anomaly` sink, and the drain continues. `--dry-run` copies and verifies but never deletes from staging or ejects.
+Per-file isolation mirrors intake: a copy that won't verify, or a name collision against *distinct* content already on the drive, leaves the **staged** file in place (it's the safe copy until the drive has it), flags it in the ledger, logs the `anomaly` sink, and the drain continues. `--dry-run` copies and verifies but never deletes from staging or ejects.
 
-Everything is **injected** for hermetic testing: the ledger, the staging/Brisbane roots, the "is Brisbane mounted?" probe, the `eject` syscall, and the copy function. The real OS wrappers live in `intake` (`real_eject`, `make_brisbane_probe`) and are wired by the later `guard` bite, which also owns the single-instance lock.
+Everything is **injected** for hermetic testing: the ledger, the staging/destination roots, the "is the destination mounted?" probe, the `eject` syscall, and the copy function. The real OS wrappers live in `intake` (`real_eject`, `make_destination_probe`) and are wired by the `guard`, which also owns the single-instance lock.
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ if TYPE_CHECKING:
     from photo_ferry.anomaly import AnomalySink
     from photo_ferry.ledger import Ledger
 
-_RAW_SUFFIX = ".arw"  # the same ferriable extension intake staged; matched case-insensitively.
-
 
 def _utcnow() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
@@ -40,11 +38,11 @@ class FlushResult:
     """
     The summary of one flush run.
 
-    `to_brisbane` counts files freshly copied-and-verified onto Brisbane this run (then deleted from staging, unless `dry_run`); `deduped` counts staged files whose content already lived verified on Brisbane, so their redundant staging copy was simply dropped (the merge-by-hash path). `flagged_hashes` is the notify seam the later `guard` bite reads, mirroring intake.
+    `to_destination` counts files freshly copied-and-verified onto the destination this run (then deleted from staging, unless `dry_run`); `deduped` counts staged files whose content already lived verified on the destination, so their redundant staging copy was simply dropped (the merge-by-hash path). `flagged_hashes` is the notify seam the `guard` reads, mirroring intake.
     """
 
     enumerated: int
-    to_brisbane: int
+    to_destination: int
     deduped: int
     flagged: int
     flagged_hashes: tuple[str, ...]
@@ -55,8 +53,10 @@ class FlushResult:
 class _Outcome(enum.Enum):
     """The disposition of one staged file."""
 
-    TO_BRISBANE = enum.auto()  # freshly copied + verified onto Brisbane this run.
-    DEDUPED = enum.auto()  # already verified on Brisbane; the redundant staging copy was dropped.
+    TO_DESTINATION = enum.auto()  # freshly copied + verified onto the destination this run.
+    DEDUPED = (
+        enum.auto()
+    )  # already verified on the destination; the redundant staging copy was dropped.
     FLAGGED = enum.auto()
 
 
@@ -65,7 +65,7 @@ class _Context:
     """The per-run invariants, bundled so the per-file helpers take one tidy argument."""
 
     ledger: Ledger
-    brisbane_root: Path
+    destination_root: Path
     staging_root: Path
     copy: Callable[[Path, Path], object]
     anomaly: AnomalySink
@@ -75,18 +75,17 @@ class _Context:
     clock: Callable[[], datetime.datetime]
 
 
-def _staged_files(staging_root: Path) -> list[Path]:
+def _staged_files(staging_root: Path, raw_suffix: str) -> list[Path]:
     """
-    Return every staged `.ARW` under `staging_root`, recursively, sorted.
+    Return every staged file matching `raw_suffix` under `staging_root`, recursively, sorted.
 
     The staging analogue of `identify.ferriable_files` — but staging has no `DCIM/` and no card identity, it's just intake's `<YYYY>/<MM>/YYYY-MM-DD/` tree. An absent staging root yields an empty list (nothing to drain).
     """
     if not staging_root.is_dir():
         return []
+    suffix = raw_suffix.lower()
     return sorted(
-        path
-        for path in staging_root.rglob("*")
-        if path.is_file() and path.suffix.lower() == _RAW_SUFFIX
+        path for path in staging_root.rglob("*") if path.is_file() and path.suffix.lower() == suffix
     )
 
 
@@ -106,12 +105,12 @@ def _deliver(
     src: Path, content_hash: str, outcome: _Outcome, ctx: _Context
 ) -> tuple[_Outcome, str]:
     """
-    Stamp Brisbane arrival + verification, then (unless `dry_run`) drop the staging copy.
+    Stamp destination arrival + verification, then (unless `dry_run`) drop the staging copy.
 
-    Both stage marks are first-write-wins, so the dedup path (already Brisbane-verified) re-stamps nothing; only the staging unlink is real work, and `BRISBANE_VERIFIED` is the standing signal that the staging copy is now redundant — there is deliberately no separate `STAGING_DELETED` stage. The `content_hash` is the file's as-shot identity (photo-ferry never edits a delivered file), so it is both the ledger key and the returned tuple value.
+    Both stage marks are first-write-wins, so the dedup path (already destination-verified) re-stamps nothing; only the staging unlink is real work, and `DESTINATION_VERIFIED` is the standing signal that the staging copy is now redundant — there is deliberately no separate `STAGING_DELETED` stage. The `content_hash` is the file's as-shot identity (photo-ferry never edits a delivered file), so it is both the ledger key and the returned tuple value.
     """
-    ctx.ledger.mark_stage(content_hash, Stage.BRISBANE, at=ctx.clock())
-    ctx.ledger.mark_stage(content_hash, Stage.BRISBANE_VERIFIED, at=ctx.clock())
+    ctx.ledger.mark_stage(content_hash, Stage.DESTINATION, at=ctx.clock())
+    ctx.ledger.mark_stage(content_hash, Stage.DESTINATION_VERIFIED, at=ctx.clock())
     if not ctx.dry_run:
         src.unlink()
     return outcome, content_hash
@@ -119,7 +118,7 @@ def _deliver(
 
 def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
     """
-    Drain one staged file onto Brisbane: merge-by-hash, else copy→verify→deliver.
+    Drain one staged file onto the destination: merge-by-hash, else copy→verify→deliver.
 
     Returns the file's outcome and its content hash (the hash is the flag key when the outcome is `FLAGGED`, and harmless otherwise).
     """
@@ -136,10 +135,10 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
         return _Outcome.FLAGGED, content_hash
 
     fragment = dateroute.date_fragment(capture_date)
-    dst = ctx.brisbane_root / fragment / src.name
+    dst = ctx.destination_root / fragment / src.name
 
-    # Merge-by-hash: this content is already verified on Brisbane for its date. Honor verify-before-delete — drop the staging copy only once the physical Brisbane copy proves out; if the ledger claims it but the file is gone or diverged, fall through and recopy from staging (the safe copy).
-    if content_hash in ctx.ledger.hashes_on_brisbane(capture_date) and (
+    # Merge-by-hash: this content is already verified on the destination for its date. Honor verify-before-delete — drop the staging copy only once the physical destination copy proves out; if the ledger claims it but the file is gone or diverged, fall through and recopy from staging (the safe copy).
+    if content_hash in ctx.ledger.hashes_on_destination(capture_date) and (
         dst.exists() and verify.verify_identical(src, dst, algo=ctx.algo).identical
     ):
         return _deliver(src, content_hash, _Outcome.DEDUPED, ctx)
@@ -147,8 +146,8 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
     if dst.exists():
         existing_hash = hashing.hash_file(dst, algo=ctx.algo)
         if existing_hash == content_hash:
-            # Brisbane already holds this exact file (a prior partial flush, or intake's own crash between copy and stage-mark) — adopt it, no recopy.
-            return _deliver(src, content_hash, _Outcome.TO_BRISBANE, ctx)
+            # The destination already holds this exact file (a prior partial flush, or intake's own crash between copy and stage-mark) — adopt it, no recopy.
+            return _deliver(src, content_hash, _Outcome.TO_DESTINATION, ctx)
         # Distinct content at the same date+name (the camera recycles its seq counter) — never overwrite a real file.
         ctx.anomaly.collision(
             path=src, dsc=dsc, dst=dst, src_hash=content_hash, existing_hash=existing_hash
@@ -163,7 +162,7 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
         ctx.anomaly.verify_mismatch(
             path=src,
             dsc=dsc,
-            target="brisbane",
+            target="destination",
             src_hash=result.src_hash,
             dst_hash=result.dst_hash,
             attempts=ctx.max_attempts,
@@ -171,15 +170,16 @@ def _process_file(src: Path, ctx: _Context) -> tuple[_Outcome, str]:
         ctx.ledger.mark_stage(content_hash, Stage.FLAGGED, at=ctx.clock())
         return _Outcome.FLAGGED, content_hash
 
-    return _deliver(src, content_hash, _Outcome.TO_BRISBANE, ctx)
+    return _deliver(src, content_hash, _Outcome.TO_DESTINATION, ctx)
 
 
 def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, named, keyword-only seam
     *,
     staging_root: Path,
-    brisbane_root: Path,
+    destination_root: Path,
+    raw_extension: str,
     ledger: Ledger,
-    is_brisbane_mounted: Callable[[], bool],
+    is_destination_mounted: Callable[[], bool],
     eject: Callable[[Path], None],
     anomaly: AnomalySink,
     copy: Callable[[Path, Path], object] = shutil.copy2,
@@ -190,15 +190,15 @@ def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, name
     now: Callable[[], datetime.datetime] | None = None,
 ) -> FlushResult:
     """
-    Drain `staging_root` onto Brisbane, hash-verified, then eject Brisbane if fully drained.
+    Drain `staging_root` onto the destination, hash-verified, then eject it if fully drained.
 
-    Does nothing unless Brisbane is mounted (the destination must exist — without this guard a `mkdir` under an absent `/Volumes/Brisbane` would silently write to the boot disk). Returns a `FlushResult` tallying what happened. Brisbane is ejected only when every enumerated file was delivered-or-deduped this run (`eject_when_drained`, never on a `dry_run`, never on an empty run).
+    Does nothing unless the destination is mounted (it must exist — without this guard a `mkdir` under an absent mount would silently write to the boot disk). Returns a `FlushResult` tallying what happened. The destination is ejected only when every enumerated file was delivered-or-deduped this run (`eject_when_drained`, never on a `dry_run`, never on an empty run).
     """
     clock = now or _utcnow
-    if not is_brisbane_mounted():
+    if not is_destination_mounted():
         return FlushResult(
             enumerated=0,
-            to_brisbane=0,
+            to_destination=0,
             deduped=0,
             flagged=0,
             flagged_hashes=(),
@@ -206,10 +206,10 @@ def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, name
             ejected=False,
         )
 
-    files = _staged_files(staging_root)
+    files = _staged_files(staging_root, raw_extension)
     ctx = _Context(
         ledger=ledger,
-        brisbane_root=brisbane_root,
+        destination_root=destination_root,
         staging_root=staging_root,
         copy=copy,
         anomaly=anomaly,
@@ -219,12 +219,12 @@ def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, name
         clock=clock,
     )
 
-    to_brisbane = deduped = flagged = 0
+    to_destination = deduped = flagged = 0
     flagged_hashes: list[str] = []
     for src in files:
         outcome, content_hash = _process_file(src, ctx)
-        if outcome is _Outcome.TO_BRISBANE:
-            to_brisbane += 1
+        if outcome is _Outcome.TO_DESTINATION:
+            to_destination += 1
         elif outcome is _Outcome.DEDUPED:
             deduped += 1
         else:
@@ -233,12 +233,12 @@ def run_flush(  # noqa: PLR0913 - each injected collaborator is a distinct, name
 
     ejected = False
     if eject_when_drained and len(files) > 0 and flagged == 0 and not dry_run:
-        eject(brisbane_root)
+        eject(destination_root)
         ejected = True
 
     return FlushResult(
         enumerated=len(files),
-        to_brisbane=to_brisbane,
+        to_destination=to_destination,
         deduped=deduped,
         flagged=flagged,
         flagged_hashes=tuple(flagged_hashes),

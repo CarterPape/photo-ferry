@@ -1,11 +1,11 @@
 """
 The intake pump — empty the camera card onto the best durable target, hash-verified.
 
-This is where photo-ferry's destructive I/O begins. For each ferriable `.ARW` on the **Anhinga** card: read its capture date, pick a target **per file** (Brisbane if mounted right now, else internal-SSD staging — so a mid-run Brisbane yank simply spills the rest to staging), copy it into `target/<YYYY>/<MM>/YYYY-MM-DD/`, verify the copy by full-content hash on both sides, and **only once verified, delete it from the card** (the load-bearing safety invariant from `pape-docs/0003`). When the card is fully emptied, eject it.
+This is where photo-ferry's destructive I/O begins. For each ferriable file on the card: read its capture date, pick a target **per file** (the destination drive if mounted right now, else internal-disk staging — so a mid-run drive yank simply spills the rest to staging), copy it into `target/<YYYY>/<MM>/YYYY-MM-DD/`, verify the copy by full-content hash on both sides, and **only once verified, delete it from the card** (the load-bearing safety invariant). When the card is fully emptied, eject it.
 
 Mismatch is isolated per file: a copy that won't verify after a few attempts is **left on the card**, flagged in the ledger, and logged to the `anomaly` sink — and the pump keeps going. One bad file never blocks the card. A `--dry-run` does everything but the delete and eject, for a first-run confidence period.
 
-Everything is **injected** so the pump is hermetically testable: the ledger instance, the staging/Brisbane roots, the "is Brisbane mounted?" probe, the `eject` syscall, the EXIF reader, and the copy function. The two genuinely-untestable OS touchpoints (`diskutil eject`, the real mount probe) have `# pragma: no cover` wrapper bodies the later `guard` bite wires up; the single-instance lock also belongs to that guard entrypoint, not here.
+Everything is **injected** so the pump is hermetically testable: the ledger instance, the staging/destination roots, the "is the destination mounted?" probe, the `eject` syscall, the EXIF reader, and the copy function. The two genuinely-untestable OS touchpoints (`diskutil eject`, the real mount probe) have `# pragma: no cover` wrapper bodies the `guard` wires up; the single-instance lock also belongs to that guard entrypoint, not here.
 """
 
 from __future__ import annotations
@@ -39,12 +39,12 @@ class IntakeResult:
     """
     The summary of one intake run.
 
-    `to_brisbane`/`to_staging` count files verified at that target **this run** (and deleted from the card, unless `dry_run`). `flagged_hashes` is the notify seam — the later `guard` bite reads it to surface "N files need a look" without intake depending on the notification subsystem.
+    `to_destination`/`to_staging` count files verified at that target **this run** (and deleted from the card, unless `dry_run`). `flagged_hashes` is the notify seam — the later `guard` bite reads it to surface "N files need a look" without intake depending on the notification subsystem.
     """
 
     enumerated: int
     unreadable: int
-    to_brisbane: int
+    to_destination: int
     to_staging: int
     flagged: int
     flagged_hashes: tuple[str, ...]
@@ -55,7 +55,7 @@ class IntakeResult:
 class _Outcome(enum.Enum):
     """The disposition of a single readable file (the unreadable case is handled before dispatch)."""
 
-    TO_BRISBANE = enum.auto()
+    TO_DESTINATION = enum.auto()
     TO_STAGING = enum.auto()
     FLAGGED = enum.auto()
 
@@ -68,7 +68,7 @@ class _Target:
     arrived: Stage
     verified: Stage
     outcome: _Outcome
-    label: str  # "brisbane" | "staging" — the anomaly-log target name.
+    label: str  # "destination" | "staging" — the anomaly-log target name.
 
 
 @dataclass(frozen=True)
@@ -76,9 +76,9 @@ class _Context:
     """The per-run invariants, bundled so the per-file helpers take one tidy argument."""
 
     ledger: Ledger
-    brisbane_root: Path
+    destination_root: Path
     staging_root: Path
-    is_brisbane_mounted: Callable[[], bool]
+    is_destination_mounted: Callable[[], bool]
     copy: Callable[[Path, Path], object]
     anomaly: AnomalySink
     dry_run: bool
@@ -87,9 +87,13 @@ class _Context:
     clock: Callable[[], datetime.datetime]
 
 
-def _brisbane_target(ctx: _Context) -> _Target:
+def _destination_target(ctx: _Context) -> _Target:
     return _Target(
-        ctx.brisbane_root, Stage.BRISBANE, Stage.BRISBANE_VERIFIED, _Outcome.TO_BRISBANE, "brisbane"
+        ctx.destination_root,
+        Stage.DESTINATION,
+        Stage.DESTINATION_VERIFIED,
+        _Outcome.TO_DESTINATION,
+        "destination",
     )
 
 
@@ -103,18 +107,18 @@ def _resumed_target(entry: LedgerEntry, ctx: _Context) -> _Target | None:
     """
     Return the target a prior run already verified this file onto, or `None` if it never landed.
 
-    Resume trusts where the file *already* is, not where the card is plugged in now — re-routing a staged copy to Brisbane is the flush pump's job, never intake's.
+    Resume trusts where the file *already* is, not where the card is plugged in now — re-routing a staged copy to the destination is the flush pump's job, never intake's.
     """
-    if entry.brisbane_verified_at is not None:
-        return _brisbane_target(ctx)
+    if entry.destination_verified_at is not None:
+        return _destination_target(ctx)
     if entry.staged_verified_at is not None:
         return _staging_target(ctx)
     return None
 
 
 def _fresh_target(ctx: _Context) -> _Target:
-    """Pick this file's target by probing Brisbane **now** — Brisbane if mounted, else staging."""
-    return _brisbane_target(ctx) if ctx.is_brisbane_mounted() else _staging_target(ctx)
+    """Pick this file's target by probing the destination **now** — the drive if mounted, else staging."""
+    return _destination_target(ctx) if ctx.is_destination_mounted() else _staging_target(ctx)
 
 
 def _deliver(src: Path, content_hash: str, target: _Target, ctx: _Context) -> tuple[_Outcome, str]:
@@ -163,7 +167,7 @@ def _process_file(src: Path, record: ExifRecord, ctx: _Context) -> tuple[_Outcom
         if existing_hash == content_hash:
             # Already copied (a crash between copy and stage-mark, or a prior dry-run) — adopt it.
             return _deliver(src, content_hash, target, ctx)
-        # Distinct content at the same date+name (the camera reset its seq counter across DCIM folders). Deliberate policy (pape-docs/0016): flag it and leave it on the card — never overwrite a real file, and never silently auto-rename. The card won't eject until Carter resolves the clash by hand.
+        # Distinct content at the same date+name (the camera reset its seq counter across DCIM folders). Deliberate policy: flag it and leave it on the card — never overwrite a real file, and never silently auto-rename. The card won't eject until the clash is resolved by hand.
         ctx.anomaly.collision(
             path=src, dsc=dsc, dst=dst, src_hash=content_hash, existing_hash=existing_hash
         )
@@ -192,7 +196,7 @@ def _sweep_empty_dcim_dirs(card_volume: Path) -> None:
     """
     Remove each now-empty DCIM session subfolder the camera left behind, keeping `DCIM/` itself.
 
-    After intake carries a card's files off, the camera's session subfolders (`10060620/`, `10160621/`, …) linger as empty husks and accumulate across shoots (`pape-docs/0013`). `rmdir` refuses a non-empty directory, so a session folder still holding a flagged or unreadable file intake deliberately left behind is skipped for free — no emptiness check, and never a recursive delete that could wipe unferried frames. A stray file directly under `DCIM/` raises the same `OSError` and is likewise left alone.
+    After intake carries a card's files off, the camera's session subfolders (`10060620/`, `10160621/`, …) linger as empty husks and accumulate across shoots. `rmdir` refuses a non-empty directory, so a session folder still holding a flagged or unreadable file intake deliberately left behind is skipped for free — no emptiness check, and never a recursive delete that could wipe unferried frames. A stray file directly under `DCIM/` raises the same `OSError` and is likewise left alone.
     """
     for child in sorted((card_volume / "DCIM").iterdir()):
         # `rmdir` raises on a non-empty dir (a flagged/unreadable file lives here), a stray file, or an already-gone child — all cases we want to leave untouched.
@@ -203,10 +207,12 @@ def _sweep_empty_dcim_dirs(card_volume: Path) -> None:
 def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, named, keyword-only seam
     *,
     card_volume: Path,
+    card_label: str,
+    raw_extension: str,
     staging_root: Path,
-    brisbane_root: Path,
+    destination_root: Path,
     ledger: Ledger,
-    is_brisbane_mounted: Callable[[], bool],
+    is_destination_mounted: Callable[[], bool],
     eject: Callable[[Path], None],
     anomaly: AnomalySink,
     read_exif: Callable[[list[Path]], list[ExifRecord]] = exif.read_exif,
@@ -217,18 +223,18 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
     now: Callable[[], datetime.datetime] | None = None,
 ) -> IntakeResult:
     """
-    Empty `card_volume` onto Brisbane-or-staging, hash-verified, then eject it if fully cleared.
+    Empty `card_volume` onto the destination-or-staging, hash-verified, then eject it if fully cleared.
 
-    Belt-and-suspenders: does nothing unless `card_volume` is the Anhinga card (exact name + `DCIM/`). Files with no parseable capture date are left on the card and logged `unreadable` (they also keep the card from ejecting — the intended "look at me" signal). Returns an `IntakeResult` tallying what happened. The card is ejected only when every enumerated file was verified-and-deleted this run (never on a `dry_run`, never on an already-empty card).
+    Belt-and-suspenders: does nothing unless `card_volume` is the camera card (name matches `card_label` + a `DCIM/` dir). Files with no parseable capture date are left on the card and logged `unreadable` (they also keep the card from ejecting — the intended "look at me" signal). Returns an `IntakeResult` tallying what happened. The card is ejected only when every enumerated file was verified-and-deleted this run (never on a `dry_run`, never on an already-empty card).
 
-    After the per-file loop (and outside `dry_run`), every now-empty DCIM session subfolder is swept off the card so the camera's husks don't accumulate; a folder still holding a flagged/unreadable file survives the sweep, and `DCIM/` itself is always preserved (`pape-docs/0013`).
+    After the per-file loop (and outside `dry_run`), every now-empty DCIM session subfolder is swept off the card so the camera's husks don't accumulate; a folder still holding a flagged/unreadable file survives the sweep, and `DCIM/` itself is always preserved.
     """
     clock = now or _utcnow
-    if not identify.is_anhinga(card_volume):
+    if not identify.is_camera_card(card_volume, card_label):
         return IntakeResult(
             enumerated=0,
             unreadable=0,
-            to_brisbane=0,
+            to_destination=0,
             to_staging=0,
             flagged=0,
             flagged_hashes=(),
@@ -236,13 +242,13 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
             ejected=False,
         )
 
-    paths = identify.ferriable_files(card_volume)
+    paths = identify.ferriable_files(card_volume, raw_extension)
     by_path = {record.path: record for record in read_exif(paths)}
     ctx = _Context(
         ledger=ledger,
-        brisbane_root=brisbane_root,
+        destination_root=destination_root,
         staging_root=staging_root,
-        is_brisbane_mounted=is_brisbane_mounted,
+        is_destination_mounted=is_destination_mounted,
         copy=copy,
         anomaly=anomaly,
         dry_run=dry_run,
@@ -251,7 +257,7 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
         clock=clock,
     )
 
-    unreadable = to_brisbane = to_staging = flagged = 0
+    unreadable = to_destination = to_staging = flagged = 0
     flagged_hashes: list[str] = []
     for src in paths:
         record = by_path.get(src)
@@ -260,8 +266,8 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
             unreadable += 1
             continue
         outcome, content_hash = _process_file(src, record, ctx)
-        if outcome is _Outcome.TO_BRISBANE:
-            to_brisbane += 1
+        if outcome is _Outcome.TO_DESTINATION:
+            to_destination += 1
         elif outcome is _Outcome.TO_STAGING:
             to_staging += 1
         else:
@@ -279,7 +285,7 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
     return IntakeResult(
         enumerated=len(paths),
         unreadable=unreadable,
-        to_brisbane=to_brisbane,
+        to_destination=to_destination,
         to_staging=to_staging,
         flagged=flagged,
         flagged_hashes=tuple(flagged_hashes),
@@ -294,12 +300,12 @@ def real_eject(volume: Path) -> None:  # pragma: no cover - shells out to the di
     subprocess.run(["diskutil", "eject", str(volume)], check=True)  # noqa: S603, S607
 
 
-def make_brisbane_probe(
-    brisbane_root: Path,
+def make_destination_probe(
+    destination_root: Path,
 ) -> Callable[[], bool]:  # pragma: no cover - real mount probe wired by the guard
-    """Build the real "is Brisbane mounted?" probe — true iff `brisbane_root` exists on disk."""
+    """Build the real "is the destination mounted?" probe — true iff `destination_root` exists on disk."""
 
     def probe() -> bool:
-        return brisbane_root.exists()
+        return destination_root.exists()
 
     return probe

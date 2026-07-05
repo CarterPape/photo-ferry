@@ -1,4 +1,4 @@
-"""Tests for `flush` — the staging → Brisbane drainer (merge-by-hash, copy → verify → delete)."""
+"""Tests for `flush` — the staging → destination drainer (merge-by-hash, copy → verify → delete)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ _DATE = datetime.date(2024, 6, 15)
 _DATE_STR = "2024-06-15"
 _FRAGMENT = ("2024", "06", "2024-06-15")
 _FIXED = datetime.datetime(2024, 6, 15, 12, 0, tzinfo=datetime.UTC)
+_RAW_EXT = ".arw"
 
 
 def _clock() -> datetime.datetime:
@@ -39,16 +40,16 @@ def _make_staging(tmp_path: Path, files: dict[str, bytes]) -> tuple[Path, dict[s
     return staging, paths
 
 
-def _place_brisbane(tmp_path: Path, name: str, content: bytes) -> Path:
-    """Drop a file at Brisbane's canonical path for `_DATE`."""
-    path = tmp_path / "brisbane" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / name
+def _place_destination(tmp_path: Path, name: str, content: bytes) -> Path:
+    """Drop a file at the destination's canonical path for `_DATE`."""
+    path = tmp_path / "destination" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
     return path
 
 
 def _seed_staged(
-    ledger: Ledger, *, content: bytes, dsc: str, brisbane_verified: bool = False
+    ledger: Ledger, *, content: bytes, dsc: str, destination_verified: bool = False
 ) -> str:
     """Record the ledger rows intake would have left for a staged file; return its hash."""
     content_hash = _hash_of(content)
@@ -61,9 +62,9 @@ def _seed_staged(
     )
     ledger.mark_stage(content_hash, Stage.STAGED)
     ledger.mark_stage(content_hash, Stage.STAGED_VERIFIED)
-    if brisbane_verified:
-        ledger.mark_stage(content_hash, Stage.BRISBANE)
-        ledger.mark_stage(content_hash, Stage.BRISBANE_VERIFIED)
+    if destination_verified:
+        ledger.mark_stage(content_hash, Stage.DESTINATION)
+        ledger.mark_stage(content_hash, Stage.DESTINATION_VERIFIED)
     return content_hash
 
 
@@ -124,7 +125,7 @@ def _hash_of(content: bytes) -> str:
     return hashlib.new(hashing.DEFAULT_ALGO, content).hexdigest()
 
 
-def test_drains_staged_file_to_brisbane(tmp_path: Path) -> None:
+def test_drains_staged_file_to_destination(tmp_path: Path) -> None:
     staging, paths = _make_staging(
         tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1", f"{_DATE_STR}/sidecar.JPG": b"jpg"}
     )
@@ -133,9 +134,10 @@ def test_drains_staged_file_to_brisbane(tmp_path: Path) -> None:
         _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             # No injected clock — exercises flush's default tz-aware UTC stamp.
@@ -143,28 +145,29 @@ def test_drains_staged_file_to_brisbane(tmp_path: Path) -> None:
         entry = ledger.get_by_hash(_hash_of(b"photo-1"))
     sink.close()
 
-    dst = tmp_path / "brisbane" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
+    dst = tmp_path / "destination" / _FRAGMENT[0] / _FRAGMENT[1] / _FRAGMENT[2] / "DSC0001.ARW"
     assert result.enumerated == 1  # the .JPG sidecar is not ferriable
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.ejected is True
-    assert eject.calls == [tmp_path / "brisbane"]
+    assert eject.calls == [tmp_path / "destination"]
     assert dst.read_bytes() == b"photo-1"
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # deleted from staging
     assert paths[f"{_DATE_STR}/sidecar.JPG"].exists()  # the non-.ARW is left untouched
     assert entry is not None
-    assert entry.brisbane_verified_at is not None
+    assert entry.destination_verified_at is not None
 
 
-def test_brisbane_absent_is_a_noop(tmp_path: Path) -> None:
+def test_destination_absent_is_a_noop(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: False,
+            is_destination_mounted=lambda: False,
             eject=eject,
             anomaly=sink,
             now=_clock,
@@ -181,14 +184,15 @@ def test_merge_by_hash_drops_redundant_staging_copy(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     spy = _SpyCopy()
     sink, eject = _sink(tmp_path), _Eject()
-    brisbane = _place_brisbane(tmp_path, "DSC0001.ARW", b"photo-1")
+    destination = _place_destination(tmp_path, "DSC0001.ARW", b"photo-1")
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
-        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", brisbane_verified=True)
+        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", destination_verified=True)
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             copy=spy,
@@ -196,26 +200,27 @@ def test_merge_by_hash_drops_redundant_staging_copy(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert spy.calls == 0  # already on Brisbane — never recopied
+    assert spy.calls == 0  # already on the destination — never recopied
     assert result.deduped == 1
-    assert result.to_brisbane == 0
+    assert result.to_destination == 0
     assert result.ejected is True
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # redundant staging copy dropped
-    assert brisbane.read_bytes() == b"photo-1"  # Brisbane's copy untouched
+    assert destination.read_bytes() == b"photo-1"  # the destination copy untouched
 
 
-def test_merge_by_hash_recopies_when_brisbane_copy_missing(tmp_path: Path) -> None:
+def test_merge_by_hash_recopies_when_destination_copy_missing(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     spy = _SpyCopy()
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
-        # Ledger claims Brisbane-verified, but the Brisbane file is gone — staging is the safe copy.
-        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", brisbane_verified=True)
+        # Ledger claims destination-verified, but the destination file is gone — staging is the safe copy.
+        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", destination_verified=True)
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             copy=spy,
@@ -224,23 +229,24 @@ def test_merge_by_hash_recopies_when_brisbane_copy_missing(tmp_path: Path) -> No
     sink.close()
 
     assert spy.calls == 1  # recopied from staging
-    assert result.to_brisbane == 1
-    assert (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
+    assert result.to_destination == 1
+    assert (tmp_path / "destination").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()
 
 
-def test_merge_by_hash_flags_collision_when_brisbane_copy_corrupted(tmp_path: Path) -> None:
+def test_merge_by_hash_flags_collision_when_destination_copy_corrupted(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
-    brisbane = _place_brisbane(tmp_path, "DSC0001.ARW", b"CORRUPTED")
+    destination = _place_destination(tmp_path, "DSC0001.ARW", b"CORRUPTED")
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
-        # Ledger claims Brisbane-verified, but the file there no longer matches — never overwrite it.
-        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", brisbane_verified=True)
+        # Ledger claims destination-verified, but the file there no longer matches — never overwrite it.
+        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001", destination_verified=True)
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             now=_clock,
@@ -251,22 +257,23 @@ def test_merge_by_hash_flags_collision_when_brisbane_copy_corrupted(tmp_path: Pa
     assert result.ejected is False
     assert _events(tmp_path) == ["collision"]
     assert paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # staged copy left safe
-    assert brisbane.read_bytes() == b"CORRUPTED"  # never overwritten
+    assert destination.read_bytes() == b"CORRUPTED"  # never overwritten
 
 
-def test_adopts_matching_brisbane_copy_without_recopy(tmp_path: Path) -> None:
-    # Brisbane already holds the exact file (a prior partial flush) but the ledger never recorded it.
+def test_adopts_matching_destination_copy_without_recopy(tmp_path: Path) -> None:
+    # The destination already holds the exact file (a prior partial flush) but the ledger never recorded it.
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     spy = _SpyCopy()
     sink, eject = _sink(tmp_path), _Eject()
-    _place_brisbane(tmp_path, "DSC0001.ARW", b"photo-1")
+    _place_destination(tmp_path, "DSC0001.ARW", b"photo-1")
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
-        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")  # staged-verified, not brisbane
+        _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")  # staged-verified, not destination
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             copy=spy,
@@ -276,23 +283,24 @@ def test_adopts_matching_brisbane_copy_without_recopy(tmp_path: Path) -> None:
     sink.close()
 
     assert spy.calls == 0  # adopted the existing copy
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()
     assert entry is not None
-    assert entry.brisbane_verified_at is not None
+    assert entry.destination_verified_at is not None
 
 
 def test_collision_leaves_staged_file(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
-    brisbane = _place_brisbane(tmp_path, "DSC0001.ARW", b"different")
+    destination = _place_destination(tmp_path, "DSC0001.ARW", b"different")
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         content_hash = _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             now=_clock,
@@ -305,7 +313,7 @@ def test_collision_leaves_staged_file(tmp_path: Path) -> None:
     assert result.ejected is False
     assert _events(tmp_path) == ["collision"]
     assert paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # never deleted — staging is the safe copy
-    assert brisbane.read_bytes() == b"different"  # never overwritten
+    assert destination.read_bytes() == b"different"  # never overwritten
     assert entry is not None
     assert entry.flagged_at is not None
 
@@ -317,9 +325,10 @@ def test_mismatch_retries_then_flags(tmp_path: Path) -> None:
         content_hash = _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             copy=_bad_copy,  # never verifies
@@ -346,9 +355,10 @@ def test_transient_copy_failure_recovers(tmp_path: Path) -> None:
         _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             copy=flaky,
@@ -356,7 +366,7 @@ def test_transient_copy_failure_recovers(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert flaky.calls == 2
     assert result.flagged == 0
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()
@@ -370,9 +380,10 @@ def test_dry_run_copies_but_never_deletes_or_ejects(tmp_path: Path) -> None:
         _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             dry_run=True,
@@ -381,26 +392,27 @@ def test_dry_run_copies_but_never_deletes_or_ejects(tmp_path: Path) -> None:
         entry = ledger.get_by_hash(_hash_of(b"photo-1"))
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.dry_run is True
     assert result.ejected is False
     assert eject.calls == []
     assert paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # still in staging
-    assert (tmp_path / "brisbane").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()  # copy made
+    assert (tmp_path / "destination").joinpath(*_FRAGMENT, "DSC0001.ARW").exists()  # copy made
     assert entry is not None
-    assert entry.brisbane_verified_at is not None  # the copy genuinely verified
+    assert entry.destination_verified_at is not None  # the copy genuinely verified
 
 
-def test_eject_disabled_keeps_brisbane(tmp_path: Path) -> None:
+def test_eject_disabled_keeps_destination(tmp_path: Path) -> None:
     staging, paths = _make_staging(tmp_path, {f"{_DATE_STR}/DSC0001.ARW": b"photo-1"})
     sink, eject = _sink(tmp_path), _Eject()
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         _seed_staged(ledger, content=b"photo-1", dsc="DSC0001")
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             eject_when_drained=False,
@@ -408,7 +420,7 @@ def test_eject_disabled_keeps_brisbane(tmp_path: Path) -> None:
         )
     sink.close()
 
-    assert result.to_brisbane == 1
+    assert result.to_destination == 1
     assert result.ejected is False  # drained, but eject was disabled
     assert eject.calls == []
     assert not paths[f"{_DATE_STR}/DSC0001.ARW"].exists()  # still drained
@@ -423,9 +435,10 @@ def test_unparseable_staging_folder_is_flagged(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_flush(
             staging_root=staging,
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             now=_clock,
@@ -444,9 +457,10 @@ def test_empty_staging_is_a_noop(tmp_path: Path) -> None:
     with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
         result = run_flush(
             staging_root=tmp_path / "staging",  # never created
-            brisbane_root=tmp_path / "brisbane",
+            destination_root=tmp_path / "destination",
+            raw_extension=_RAW_EXT,
             ledger=ledger,
-            is_brisbane_mounted=lambda: True,
+            is_destination_mounted=lambda: True,
             eject=eject,
             anomaly=sink,
             now=_clock,

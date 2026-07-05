@@ -9,8 +9,10 @@ from photo_ferry import identify
 if TYPE_CHECKING:
     from pathlib import Path
 
+_CARD_LABEL = "TestCard"
 
-def _make_card(tmp_path: Path, *, name: str = "Anhinga", with_dcim: bool = True) -> Path:
+
+def _make_card(tmp_path: Path, *, name: str = _CARD_LABEL, with_dcim: bool = True) -> Path:
     volume = tmp_path / name
     volume.mkdir()
     if with_dcim:
@@ -18,16 +20,16 @@ def _make_card(tmp_path: Path, *, name: str = "Anhinga", with_dcim: bool = True)
     return volume
 
 
-def test_is_anhinga_accepts_named_card_with_dcim(tmp_path: Path) -> None:
-    assert identify.is_anhinga(_make_card(tmp_path)) is True
+def test_is_camera_card_accepts_named_card_with_dcim(tmp_path: Path) -> None:
+    assert identify.is_camera_card(_make_card(tmp_path), _CARD_LABEL) is True
 
 
-def test_is_anhinga_rejects_wrong_name(tmp_path: Path) -> None:
-    assert identify.is_anhinga(_make_card(tmp_path, name="NINTENDO")) is False
+def test_is_camera_card_rejects_wrong_name(tmp_path: Path) -> None:
+    assert identify.is_camera_card(_make_card(tmp_path, name="NINTENDO"), _CARD_LABEL) is False
 
 
-def test_is_anhinga_rejects_label_match_without_dcim(tmp_path: Path) -> None:
-    assert identify.is_anhinga(_make_card(tmp_path, with_dcim=False)) is False
+def test_is_camera_card_rejects_label_match_without_dcim(tmp_path: Path) -> None:
+    assert identify.is_camera_card(_make_card(tmp_path, with_dcim=False), _CARD_LABEL) is False
 
 
 def test_ferriable_files_flattens_seq_folders_and_sorts(tmp_path: Path) -> None:
@@ -41,7 +43,7 @@ def test_ferriable_files_flattens_seq_folders_and_sorts(tmp_path: Path) -> None:
     for f in (a, b):
         f.write_bytes(b"raw")
 
-    result = identify.ferriable_files(card)
+    result = identify.ferriable_files(card, ".arw")
 
     assert result == [b, a]  # flattened across folders and sorted by path
 
@@ -56,7 +58,7 @@ def test_ferriable_files_ignores_jpg_and_matches_case_insensitively(tmp_path: Pa
     for f in (arw_upper, arw_lower, jpg):
         f.write_bytes(b"x")
 
-    result = identify.ferriable_files(card)
+    result = identify.ferriable_files(card, ".arw")
 
     assert set(result) == {arw_upper, arw_lower}  # both RAWs, JPG excluded
 
@@ -64,7 +66,7 @@ def test_ferriable_files_ignores_jpg_and_matches_case_insensitively(tmp_path: Pa
 def test_ferriable_files_empty_when_no_raws(tmp_path: Path) -> None:
     card = _make_card(tmp_path)
     (card / "DCIM" / "DSC0001.JPG").write_bytes(b"x")
-    assert identify.ferriable_files(card) == []
+    assert identify.ferriable_files(card, ".arw") == []
 
 
 def test_dsc_stem(tmp_path: Path) -> None:

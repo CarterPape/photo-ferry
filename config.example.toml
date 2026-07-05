@@ -1,0 +1,14 @@
+# photo-ferry configuration.
+# Copy this file to ~/Library/Application Support/photo-ferry/config.toml and edit the values.
+
+# The exact /Volumes name of the camera's MicroSD card (required).
+card_volume_label = "MyCard"
+
+# The exact /Volumes name of the durable destination drive photos are ferried onto (required).
+destination_volume_label = "MyDrive"
+
+# Optional relative path *under* the destination mount where shoots are filed. Leave "" to file straight at the mount root; shoots always nest in YYYY/MM/YYYY-MM-DD/ beneath this.
+destination_subpath = ""
+
+# The raw file extension ferried off the card, matched case-insensitively (default ".arw").
+raw_extension = ".arw"

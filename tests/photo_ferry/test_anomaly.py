@@ -28,7 +28,7 @@ def test_verify_mismatch_record(tmp_path: Path) -> None:
     sink.verify_mismatch(
         path=tmp_path / "DSC01234.ARW",
         dsc="DSC01234",
-        target="brisbane",
+        target="destination",
         src_hash="aaa",
         dst_hash="bbb",
         attempts=3,
@@ -40,7 +40,7 @@ def test_verify_mismatch_record(tmp_path: Path) -> None:
         "event": "verify_mismatch",
         "path": str(tmp_path / "DSC01234.ARW"),
         "dsc": "DSC01234",
-        "target": "brisbane",
+        "target": "destination",
         "src_hash": "aaa",
         "dst_hash": "bbb",
         "attempts": 3,
