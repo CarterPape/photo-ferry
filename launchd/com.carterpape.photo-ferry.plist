@@ -6,7 +6,7 @@
         <string>com.carterpape.photo-ferry</string>
         <key>ProgramArguments</key>
         <array>
-            <string>/Users/carterpape/Developer/photo-ferry/.venv/bin/photo-ferry</string>
+            <string>/Users/carterpape/Developer/Archive/maintain/photo-ferry/.venv/bin/photo-ferry</string>
             <string>guard</string>
         </array>
         <key>EnvironmentVariables</key>
