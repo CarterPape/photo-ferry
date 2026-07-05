@@ -21,3 +21,13 @@ uv run pyright .                           # type-check
 uv run pytest                              # full suite (+ coverage; 100% floor)
 uv run pytest -m "not integration"         # skip tests needing the exiftool binary
 ```
+
+## Wrap-up / deploy: refreshing the running LaunchAgent
+
+photo-ferry runs as a live per-user LaunchAgent (`com.carterpape.photo-ferry`; see the README's "Installing the LaunchAgent"). At wrap-up/deploy, refresh it **only as the change demands** — don't reload blindly:
+
+- **Only Python source changed** (the usual case) → **nothing to do.** The `.venv` is an editable install (`photo_ferry.pth` → `src/`) and each mount spawns a fresh `photo-ferry guard`, so new code goes live on the next wake once it's on `main`.
+- **The plist changed** (`launchd/com.carterpape.photo-ferry.plist`) → **reload it:** `launchctl bootout gui/$(id -u)/com.carterpape.photo-ferry && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.carterpape.photo-ferry.plist`. The LaunchAgents entry is a symlink to the repo, so there's no re-copy — but launchd only re-reads the plist on bootstrap, so the reload is still required. It's a user LaunchAgent in the `gui/` domain, so **no `sudo`**.
+- **Deps (`uv.lock`) or `[project.scripts]` changed** → `uv sync` so `.venv` is current; the running job picks it up on the next spawn.
+
+Reloading the running service is really a `/deploy` concern (`/wrap-up` stops at the local merge), but it's noted here so it isn't missed either way.

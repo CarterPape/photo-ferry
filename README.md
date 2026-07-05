@@ -21,10 +21,13 @@ photo-ferry guard [--dry-run]      # the LaunchAgent entrypoint: dispatch to the
 The checked-in plist (`launchd/com.carterpape.photo-ferry.plist`) pins everything launchd's minimal job environment would otherwise miss: the absolute venv path for the executable, an `EnvironmentVariables` `PATH` that includes Homebrew (`/opt/homebrew/bin`) so the `exiftool` binary is found (without it `intake` dies on the first file), and `RunAtLoad` so an already-mounted volume is swept at login too.
 
 ```sh
-cp launchd/com.carterpape.photo-ferry.plist ~/Library/LaunchAgents/
+ln -sf "$(pwd)/launchd/com.carterpape.photo-ferry.plist" ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.carterpape.photo-ferry.plist
+# reload after editing the plist:  launchctl bootout gui/$(id -u)/com.carterpape.photo-ferry && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.carterpape.photo-ferry.plist
 # unload:  launchctl bootout gui/$(id -u)/com.carterpape.photo-ferry
 ```
+
+The LaunchAgents entry is a **symlink** back to the checked-in plist, so the installed job never drifts from the repo. Note that launchd reads the plist into memory at `bootstrap` time: editing the plist still needs a reload (`bootout` + `bootstrap`) for the change to take effect. Pure-Python code changes need nothing — the venv is an editable install (`.venv` points at `src/`) and each mount spawns a fresh process, so new code goes live on the next wake.
 
 Hard crashes land in `~/Library/Logs/photo-ferry/launchd.{out,err}.log`; soft per-file failures are flagged in the ledger, logged to the anomaly sink, and surfaced in the ⚠️ banner.
 
