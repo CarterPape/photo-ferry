@@ -543,6 +543,76 @@ def test_distinct_files_same_name_flag_a_collision(tmp_path: Path) -> None:
     assert paths["101MSDCF/DSC0001.ARW"].exists()  # second left on card, never overwritten
 
 
+def test_sweep_removes_empty_dcim_session_subfolders_after_a_clean_ferry(tmp_path: Path) -> None:
+    # Two same-date, differently-named files → one date folder, no collision; both husks empty after.
+    card, _paths = _make_card(
+        tmp_path, {"100MSDCF/DSC01.ARW": b"one", "101MSDCF/DSC02.ARW": b"two"}
+    )
+    sink, eject = _sink(tmp_path), _Eject()
+    with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
+        run_intake(
+            card_volume=card,
+            staging_root=tmp_path / "staging",
+            brisbane_root=tmp_path / "brisbane",
+            ledger=ledger,
+            is_brisbane_mounted=lambda: True,
+            eject=eject,
+            anomaly=sink,
+            read_exif=_reader(),
+            now=_clock,
+        )
+    sink.close()
+
+    assert not (card / "DCIM" / "100MSDCF").exists()  # emptied husk swept
+    assert not (card / "DCIM" / "101MSDCF").exists()
+    assert (card / "DCIM").is_dir()  # DCIM/ itself is preserved for the camera
+
+
+def test_sweep_keeps_a_session_folder_that_still_holds_a_file(tmp_path: Path) -> None:
+    # An unreadable file is left on the card; its folder must survive the sweep while the clean one goes.
+    card, paths = _make_card(tmp_path, {"100MSDCF/DSC01.ARW": b"one", "101MSDCF/DSC02.ARW": b"two"})
+    sink, eject = _sink(tmp_path), _Eject()
+    with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
+        run_intake(
+            card_volume=card,
+            staging_root=tmp_path / "staging",
+            brisbane_root=tmp_path / "brisbane",
+            ledger=ledger,
+            is_brisbane_mounted=lambda: True,
+            eject=eject,
+            anomaly=sink,
+            read_exif=_reader(unreadable={"DSC02.ARW"}),
+            now=_clock,
+        )
+    sink.close()
+
+    assert not (card / "DCIM" / "100MSDCF").exists()  # ferried clean → husk swept
+    assert paths["101MSDCF/DSC02.ARW"].exists()  # unreadable file left on card
+    assert (card / "DCIM" / "101MSDCF").is_dir()  # so its (non-empty) folder survives
+
+
+def test_dry_run_leaves_every_dcim_session_subfolder(tmp_path: Path) -> None:
+    card, paths = _make_card(tmp_path, {"100MSDCF/DSC01.ARW": b"one"})
+    sink, eject = _sink(tmp_path), _Eject()
+    with Ledger.open(tmp_path / "ledger.sqlite") as ledger:
+        run_intake(
+            card_volume=card,
+            staging_root=tmp_path / "staging",
+            brisbane_root=tmp_path / "brisbane",
+            ledger=ledger,
+            is_brisbane_mounted=lambda: True,
+            eject=eject,
+            anomaly=sink,
+            read_exif=_reader(),
+            dry_run=True,
+            now=_clock,
+        )
+    sink.close()
+
+    assert paths["100MSDCF/DSC01.ARW"].exists()  # dry-run keeps the file...
+    assert (card / "DCIM" / "100MSDCF").is_dir()  # ...and its husk
+
+
 def test_non_anhinga_volume_is_ignored(tmp_path: Path) -> None:
     not_card = tmp_path / "Anhinga"  # right name, but no DCIM/ → not the card
     not_card.mkdir()

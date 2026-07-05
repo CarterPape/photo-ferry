@@ -10,6 +10,7 @@ Everything is **injected** so the pump is hermetically testable: the ledger inst
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import enum
 import shutil
@@ -187,6 +188,18 @@ def _process_file(src: Path, record: ExifRecord, ctx: _Context) -> tuple[_Outcom
     return _deliver(src, content_hash, target, ctx)
 
 
+def _sweep_empty_dcim_dirs(card_volume: Path) -> None:
+    """
+    Remove each now-empty DCIM session subfolder the camera left behind, keeping `DCIM/` itself.
+
+    After intake carries a card's files off, the camera's session subfolders (`10060620/`, `10160621/`, …) linger as empty husks and accumulate across shoots (`pape-docs/0013`). `rmdir` refuses a non-empty directory, so a session folder still holding a flagged or unreadable file intake deliberately left behind is skipped for free — no emptiness check, and never a recursive delete that could wipe unferried frames. A stray file directly under `DCIM/` raises the same `OSError` and is likewise left alone.
+    """
+    for child in sorted((card_volume / "DCIM").iterdir()):
+        # `rmdir` raises on a non-empty dir (a flagged/unreadable file lives here), a stray file, or an already-gone child — all cases we want to leave untouched.
+        with contextlib.suppress(OSError):
+            child.rmdir()
+
+
 def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, named, keyword-only seam
     *,
     card_volume: Path,
@@ -207,6 +220,8 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
     Empty `card_volume` onto Brisbane-or-staging, hash-verified, then eject it if fully cleared.
 
     Belt-and-suspenders: does nothing unless `card_volume` is the Anhinga card (exact name + `DCIM/`). Files with no parseable capture date are left on the card and logged `unreadable` (they also keep the card from ejecting — the intended "look at me" signal). Returns an `IntakeResult` tallying what happened. The card is ejected only when every enumerated file was verified-and-deleted this run (never on a `dry_run`, never on an already-empty card).
+
+    After the per-file loop (and outside `dry_run`), every now-empty DCIM session subfolder is swept off the card so the camera's husks don't accumulate; a folder still holding a flagged/unreadable file survives the sweep, and `DCIM/` itself is always preserved (`pape-docs/0013`).
     """
     clock = now or _utcnow
     if not identify.is_anhinga(card_volume):
@@ -252,6 +267,9 @@ def run_intake(  # noqa: PLR0913 - each injected collaborator is a distinct, nam
         else:
             flagged += 1
             flagged_hashes.append(content_hash)
+
+    if not dry_run:
+        _sweep_empty_dcim_dirs(card_volume)
 
     ejected = False
     if len(paths) > 0 and unreadable == 0 and flagged == 0 and not dry_run:
