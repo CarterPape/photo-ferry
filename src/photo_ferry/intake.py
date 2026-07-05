@@ -163,7 +163,7 @@ def _process_file(src: Path, record: ExifRecord, ctx: _Context) -> tuple[_Outcom
         if existing_hash == content_hash:
             # Already copied (a crash between copy and stage-mark, or a prior dry-run) — adopt it.
             return _deliver(src, content_hash, target, ctx)
-        # Distinct content at the same date+name (the camera recycles its seq counter across DCIM folders) — never overwrite a real file.
+        # Distinct content at the same date+name (the camera reset its seq counter across DCIM folders). Deliberate policy (pape-docs/0016): flag it and leave it on the card — never overwrite a real file, and never silently auto-rename. The card won't eject until Carter resolves the clash by hand.
         ctx.anomaly.collision(
             path=src, dsc=dsc, dst=dst, src_hash=content_hash, existing_hash=existing_hash
         )
