@@ -1,9 +1,9 @@
 """
 Post photo-ferry's macOS desktop notifications — the ferry's only user-facing status surface.
 
-The pumps run headless on a volume mount (`pape-docs/0003`, "Trigger and gating"), so a banner is how Carter learns what happened without watching a terminal: a **completion/failure summary** after a ferry wake (✅ when everything verified, ⚠️ when a file was left behind for a look) and the **📍 queue count** of shoots that landed without a GPS fix and still need a location. The future `guard` bite calls these after dispatching the pumps.
+The pumps run headless on a volume mount (`pape-docs/0003`, "Trigger and gating"), so a banner is how Carter learns what happened without watching a terminal: a **completion/failure summary** after a ferry wake (✅ when everything verified, ⚠️ when a file was left behind for a look). The `guard` calls this after dispatching the pumps.
 
-Same injection discipline as the rest of the project: the message *formatting* is pure and hermetically tested, and the one impure boundary — handing a title + body to macOS via **`osascript`** — is isolated in `post_via_osascript` (`# pragma: no cover`, the `intake.real_eject` / `geocode.real_geocoder` precedent). `osascript` is the pragmatic poster for a background LaunchAgent: dependency-free, and unlike `UNUserNotificationCenter` it needs no bundled `.app` with a bundle id (which a bare console script hasn't got).
+Same injection discipline as the rest of the project: the message *formatting* is pure and hermetically tested, and the one impure boundary — handing a title + body to macOS via **`osascript`** — is isolated in `post_via_osascript` (`# pragma: no cover`, the `intake.real_eject` precedent). `osascript` is the pragmatic poster for a background LaunchAgent: dependency-free, and unlike `UNUserNotificationCenter` it needs no bundled `.app` with a bundle id (which a bare console script hasn't got).
 
 Like `anomaly`, this module **imports nothing from the pumps** and knows no pump logic — its formatters take plain scalar counts, so `guard` maps `IntakeResult`/`FlushResult` → counts at the call site. There is deliberately no handle object: unlike `anomaly`'s `AnomalySink` (which owns a logging handler to open and close), a notification is fire-and-forget, so a bare `Poster` callable is the whole seam.
 """
@@ -27,16 +27,6 @@ class Notification:
 
 Poster = Callable[[Notification], None]
 """Deliver one notification to the desktop — the injectable seam; `post_via_osascript` is production."""
-
-
-def pending_locations(count: int) -> Notification:
-    """
-    Summarize the GPS-less-shoot queue: "📍 N shoots need locations" (`pape-docs/0003`).
-
-    `guard` computes `count` by scanning for shoots with no fix and only calls this when it's nonzero, so the plural form is the common case; the singular is handled for correctness.
-    """
-    body = "📍 1 shoot needs a location" if count == 1 else f"📍 {count} shoots need locations"
-    return Notification(title=_TITLE, body=body)
 
 
 def ferry_summary(*, delivered: int, staged: int, flagged: int) -> Notification:

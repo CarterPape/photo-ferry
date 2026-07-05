@@ -8,21 +8,6 @@ from __future__ import annotations
 
 from photo_ferry import notify
 
-# --- pending_locations ------------------------------------------------------
-
-
-def test_pending_locations_singular() -> None:
-    note = notify.pending_locations(1)
-    assert note.title == "photo-ferry"
-    assert note.body == "📍 1 shoot needs a location"
-
-
-def test_pending_locations_plural() -> None:
-    note = notify.pending_locations(2)
-    assert note.title == "photo-ferry"
-    assert note.body == "📍 2 shoots need locations"
-
-
 # --- ferry_summary ----------------------------------------------------------
 
 
