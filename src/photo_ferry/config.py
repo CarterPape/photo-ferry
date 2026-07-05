@@ -34,13 +34,19 @@ _STAGING_DIR_NAME = "staging"
 _LOCK_FILENAME = "guard.lock"
 """The single-instance lock within the support dir (`guard.single_instance` owns no filename)."""
 
+_ARCHIVE_PREFIX = "my-files.carterpape.com"
+"""Carter's hand-filed archive namespace on `Brisbane`; ferried shoots land *inside* it, not at the bare mount (`pape-docs/0015`)."""
+
+_CAMERA_BODY_DIR = "Sony A6700+200600"
+"""The camera-body subtree under the archive. Single-camera today (Anhinga card → this body); revisit this hard-coding if a second body ever enters the picture (`pape-docs/0015`)."""
+
 
 @dataclass(frozen=True)
 class Paths:
     """
     Every concrete location photo-ferry reads or writes, resolved once.
 
-    Build with `Paths.default()` in production or `Paths.resolve(...)` against injected base dirs in tests. `db_path` feeds `Ledger.open`; `log_dir` feeds `open_anomaly_sink`; `staging_root`/`brisbane_root`/`card_volume` feed the pumps.
+    Build with `Paths.default()` in production or `Paths.resolve(...)` against injected base dirs in tests. `db_path` feeds `Ledger.open`; `log_dir` feeds `open_anomaly_sink`; `staging_root`/`brisbane_dest`/`card_volume` feed the pumps, while `brisbane_root` feeds only the is-mounted probe.
     """
 
     support_dir: Path
@@ -59,7 +65,10 @@ class Paths:
     """`<library>/Logs/photo-ferry` — the anomaly log's directory (the sink owns the filename)."""
 
     brisbane_root: Path
-    """The `Brisbane` SSD mount, `volumes_dir / "Brisbane"`; the durable ferry destination."""
+    """The `Brisbane` SSD *mount*, `volumes_dir / "Brisbane"`; used only for the is-mounted probe (`intake.make_brisbane_probe`), never as the file destination."""
+
+    brisbane_dest: Path
+    """Where ferried shoots are filed — the archive subtree under the mount, `brisbane_root / "my-files.carterpape.com" / "Sony A6700+200600"`; the pumps' `brisbane_root` argument (`pape-docs/0015`)."""
 
     card_volume: Path
     """The `Anhinga` card mount, `volumes_dir / "Anhinga"`; intake's source."""
@@ -72,13 +81,15 @@ class Paths:
         `library_dir` is the `Library` that holds `Application Support` and `Logs` (the user's `~/Library` by default); `volumes_dir` is where removable/external volumes mount (`/Volumes`).
         """
         support_dir = library_dir / "Application Support" / _APP_DIR_NAME
+        brisbane_root = volumes_dir / BRISBANE_LABEL
         return cls(
             support_dir=support_dir,
             db_path=support_dir / _DB_FILENAME,
             staging_root=support_dir / _STAGING_DIR_NAME,
             lock_path=support_dir / _LOCK_FILENAME,
             log_dir=library_dir / "Logs" / _APP_DIR_NAME,
-            brisbane_root=volumes_dir / BRISBANE_LABEL,
+            brisbane_root=brisbane_root,
+            brisbane_dest=brisbane_root / _ARCHIVE_PREFIX / _CAMERA_BODY_DIR,
             card_volume=volumes_dir / identify.ANHINGA_LABEL,
         )
 
@@ -91,7 +102,7 @@ class Paths:
         """
         Create the internal-SSD directories photo-ferry owns, idempotently.
 
-        Covers `support_dir` (so `sqlite3.connect` finds its parent), `staging_root`, and `log_dir`. Deliberately excludes `brisbane_root` (an external mount) and `card_volume` (the card) — creating those would write to the boot disk when the volume is absent.
+        Covers `support_dir` (so `sqlite3.connect` finds its parent), `staging_root`, and `log_dir`. Deliberately excludes `brisbane_root`/`brisbane_dest` (an external mount and its subtree) and `card_volume` (the card) — creating those would write to the boot disk when the volume is absent; the destination subtree is created on demand by `transfer` once Brisbane is confirmed mounted.
         """
         for directory in (self.support_dir, self.staging_root, self.log_dir):
             directory.mkdir(parents=True, exist_ok=True)

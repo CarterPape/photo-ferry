@@ -38,6 +38,14 @@ def test_resolve_places_volumes_by_label(tmp_path: Path) -> None:
     assert paths.card_volume == tmp_path / "Volumes" / identify.ANHINGA_LABEL
 
 
+def test_resolve_files_into_the_archive_subtree_under_the_mount(tmp_path: Path) -> None:
+    # brisbane_dest is the file destination (Carter's hand-filed archive), distinct from brisbane_root (the bare mount used only for the is-mounted probe) — pape-docs/0015.
+    paths = _resolve(tmp_path)
+    assert (
+        paths.brisbane_dest == paths.brisbane_root / "my-files.carterpape.com" / "Sony A6700+200600"
+    )
+
+
 def test_resolve_does_no_io(tmp_path: Path) -> None:
     _resolve(tmp_path)
     assert not (tmp_path / "Library").exists()

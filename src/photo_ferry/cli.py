@@ -39,7 +39,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:  # pragma: no cover - wires the
                     run_intake=lambda: intake.run_intake(
                         card_volume=paths.card_volume,
                         staging_root=paths.staging_root,
-                        brisbane_root=paths.brisbane_root,
+                        brisbane_root=paths.brisbane_dest,
                         ledger=ledger,
                         is_brisbane_mounted=probe,
                         eject=intake.real_eject,
@@ -48,7 +48,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:  # pragma: no cover - wires the
                     ),
                     run_flush=lambda: flush.run_flush(
                         staging_root=paths.staging_root,
-                        brisbane_root=paths.brisbane_root,
+                        brisbane_root=paths.brisbane_dest,
                         ledger=ledger,
                         is_brisbane_mounted=probe,
                         eject=intake.real_eject,
