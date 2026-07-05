@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: scripts/install-launchagent.sh fills __LABEL__, __VENV_BIN__, and __LOG_DIR__. Do not load this file directly. -->
 <plist version="1.0">
     <dict>
         <key>Label</key>
-        <string>com.carterpape.photo-ferry</string>
+        <string>__LABEL__</string>
         <key>ProgramArguments</key>
         <array>
-            <string>/Users/carterpape/Developer/Archive/maintain/photo-ferry/.venv/bin/photo-ferry</string>
+            <string>__VENV_BIN__</string>
             <string>guard</string>
         </array>
         <key>EnvironmentVariables</key>
         <dict>
-            <!-- launchd hands jobs a minimal PATH that omits Homebrew, so `exiftool` (/opt/homebrew/bin) isn't found and intake dies on the first file. Give the job a real PATH — same reason the venv above is absolute. -->
+            <!-- launchd hands jobs a minimal PATH that omits Homebrew, so `exiftool` isn't found and intake dies on the first file. Give the job a real PATH covering Apple-Silicon (/opt/homebrew/bin) and Intel (/usr/local/bin) Homebrew — same reason the venv path above is absolute. -->
             <key>PATH</key>
             <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         </dict>
@@ -22,8 +23,8 @@
         <key>ProcessType</key>
         <string>Background</string>
         <key>StandardOutPath</key>
-        <string>/Users/carterpape/Library/Logs/photo-ferry/launchd.out.log</string>
+        <string>__LOG_DIR__/launchd.out.log</string>
         <key>StandardErrorPath</key>
-        <string>/Users/carterpape/Library/Logs/photo-ferry/launchd.err.log</string>
+        <string>__LOG_DIR__/launchd.err.log</string>
     </dict>
 </plist>

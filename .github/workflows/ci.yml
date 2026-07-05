@@ -1,0 +1,32 @@
+name: CI
+
+on:
+    push:
+    pull_request:
+
+jobs:
+    check:
+        runs-on: macos-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Install uv
+              uses: astral-sh/setup-uv@v5
+              with:
+                  enable-cache: true
+
+            - name: Sync dependencies
+              run: uv sync --locked
+
+            - name: Lint
+              run: uv run ruff check .
+
+            - name: Format check
+              run: uv run ruff format --check
+
+            - name: Type-check
+              run: uv run pyright .
+
+            - name: Test
+              # Skip the integration marker: those tests need the exiftool binary.
+              run: uv run pytest -m "not integration"

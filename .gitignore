@@ -6,3 +6,12 @@ coverage.json
 dist/
 build/
 *.egg-info/
+
+# Generated per-machine LaunchAgent plist (from launchd/*.plist.template).
+launchd/*.plist
+
+# Machine-local Claude Code context (imported by CLAUDE.md).
+CLAUDE.local.md
+
+# Scratch design notes.
+pape-docs/

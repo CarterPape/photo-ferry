@@ -1,13 +1,19 @@
 [project]
 name = "photo-ferry"
 version = "0.1.0"
-description = "macOS background service that ferries bird photos from camera card to SSD, hash-verified"
+description = "macOS background service that ferries photos from a camera card to an external drive, hash-verified"
 readme = "README.md"
-authors = [{ name = "Carter Pape", email = "github.com@carterpape.com" }]
+license = "GPL-3.0-or-later"
+authors = [{ name = "Carter Pape", email = "public@carterpape.com" }]
 requires-python = ">=3.14"
 dependencies = [
     "pyexiftool>=0.5.6",
 ]
+
+[project.urls]
+Homepage = "https://github.com/CarterPape/photo-ferry"
+Repository = "https://github.com/CarterPape/photo-ferry"
+Issues = "https://github.com/CarterPape/photo-ferry/issues"
 
 [project.scripts]
 photo-ferry = "photo_ferry.cli:main"
