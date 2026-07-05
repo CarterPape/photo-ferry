@@ -1,7 +1,5 @@
 # photo-ferry
 
-@CLAUDE.local.md
-
 Plug in the camera's MicroSD card and the destination drive, walk away, and the photos end up filed on the drive — copied, integrity-verified, removed from the card, and the drive ejected. A macOS background service that automates the manual card→drive copy.
 
 photo-ferry is a pure **as-shot** ferry: it files each photo under its EXIF capture date (`YYYY/MM/YYYY-MM-DD/`) and never touches location or other metadata. The ledger is keyed only on the immutable `content_hash`, and `exif` reads only capture time.
@@ -31,3 +29,5 @@ photo-ferry runs as a live per-user LaunchAgent installed by `scripts/install-la
 - **Deps (`uv.lock`) or `[project.scripts]` changed** → `uv sync` so `.venv` is current; the running job picks it up on the next spawn.
 
 Reloading the running service is really a `/deploy` concern (`/wrap-up` stops at the local merge), but it's noted here so it isn't missed either way.
+
+@CLAUDE.local.md
