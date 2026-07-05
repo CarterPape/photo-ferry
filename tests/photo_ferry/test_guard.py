@@ -91,7 +91,7 @@ def test_brisbane_only_posts_flush() -> None:
     assert poster.bodies == ["✅ Ferried 7 to Brisbane"]  # to_brisbane + deduped
 
 
-def test_both_pumps_run_posts_two_banners() -> None:
+def test_both_pumps_run_post_one_coalesced_banner() -> None:
     poster = _SpyPoster()
     result = run_guard(
         is_card_present=lambda: True,
@@ -102,11 +102,21 @@ def test_both_pumps_run_posts_two_banners() -> None:
     )
     assert result.ran_intake is True
     assert result.ran_flush is True
-    assert result.notifications_posted == 2
-    assert poster.bodies == [
-        "✅ Ferried 2 to Brisbane",
-        "✅ Ferried 1 to Brisbane",
-    ]
+    assert result.notifications_posted == 1  # one wake → one banner, not one per pump
+    assert poster.bodies == ["✅ Ferried 3 to Brisbane"]  # 2 (intake) + 1 (flush)
+
+
+def test_both_pumps_coalesce_staged_and_flagged_across_the_two() -> None:
+    poster = _SpyPoster()
+    run_guard(
+        is_card_present=lambda: True,
+        is_brisbane_mounted=lambda: True,
+        run_intake=lambda: _intake(to_brisbane=2, to_staging=1, flagged=1),
+        run_flush=lambda: _flush(to_brisbane=1, deduped=1, flagged=1),
+        poster=poster,
+    )
+    # delivered = 2 + (1 + 1 dedup); staged from intake; flagged summed → ⚠️ across both pumps.
+    assert poster.bodies == ["⚠️ Ferried 4 to Brisbane, 1 staged, 2 flagged"]
 
 
 def test_neither_present_runs_nothing_and_posts_nothing() -> None:
