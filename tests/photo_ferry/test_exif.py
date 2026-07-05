@@ -1,5 +1,5 @@
 """
-Tests for `exif` — naive-local capture time + raw GPS status.
+Tests for `exif` — naive-local capture time.
 
 The pure `_parse_timestamp` logic and the `read_exif` orchestration are covered hermetically (mocking the exiftool boundary). One `integration`-marked test runs against a real `exiftool` to lock the end-to-end naive-local-time contract.
 """
@@ -78,8 +78,8 @@ def test_read_exif_empty_paths_short_circuits() -> None:
 def test_read_exif_builds_records_and_skips_unparseable() -> None:
     paths = [Path("a.ARW"), Path("b.ARW"), Path("c.ARW")]
     tag_dicts: list[dict[str, object]] = [
-        {"EXIF:DateTimeOriginal": "2024:06:15 21:00:01", "EXIF:GPSStatus": "V"},
-        {"EXIF:DateTimeOriginal": "2024:06:16 08:00:00"},  # no GPSStatus → None
+        {"EXIF:DateTimeOriginal": "2024:06:15 21:00:01"},
+        {"EXIF:DateTimeOriginal": "2024:06:16 08:00:00"},
         {},  # no DateTimeOriginal → skipped entirely
     ]
     patcher = _patch_get_tags(tag_dicts)
@@ -91,8 +91,7 @@ def test_read_exif_builds_records_and_skips_unparseable() -> None:
     assert len(records) == 2
     assert records[0].path == Path("a.ARW")
     assert records[0].captured_at == datetime.datetime(2024, 6, 15, 21, 0, 1)  # noqa: DTZ001 - naive
-    assert records[0].gps_status == "V"
-    assert records[1].gps_status is None
+    assert records[1].captured_at == datetime.datetime(2024, 6, 16, 8, 0, 0)  # noqa: DTZ001 - naive
 
 
 # --- real-exiftool integration lock ----------------------------------------
@@ -108,7 +107,7 @@ def test_read_exif_keeps_evening_shot_on_its_local_day(tmp_path: Path) -> None:
     with exif.exiftool.ExifToolHelper() as et:
         et.set_tags(
             [str(img)],
-            {"EXIF:DateTimeOriginal": "2024:06:15 21:00:01", "EXIF:GPSStatus": "V"},
+            {"EXIF:DateTimeOriginal": "2024:06:15 21:00:01"},
             params=["-overwrite_original"],
         )
 
@@ -119,5 +118,4 @@ def test_read_exif_keeps_evening_shot_on_its_local_day(tmp_path: Path) -> None:
     # The crux: the evening capture stays on June 15 with no tzinfo, whatever the host zone.
     assert record.captured_at == datetime.datetime(2024, 6, 15, 21, 0, 1)  # noqa: DTZ001 - naive
     assert record.captured_at.tzinfo is None
-    assert record.gps_status == "V"
     assert dateroute.date_fragment(record.captured_at).name == "2024-06-15"

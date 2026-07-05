@@ -1,7 +1,7 @@
 """
 Resolve photo-ferry's on-disk locations into one bundle of concrete paths.
 
-Bites 1-3 (ledger, the two pumps, the anomaly sink) deliberately take every path *injected* so their cores stay hermetic and 100%-testable (see `pape-docs/0005`). This module is the first place the real defaults are materialized: the SQLite ledger, staging tree, and recent-locations cache under `Application Support`, the anomaly log under `Logs`, and the `Brisbane`/`Anhinga` mounts under `/Volumes`. The future `guard` bite calls `Paths.default()`, `ensure_local_dirs()`, and hands the fields to `Ledger.open`, `open_anomaly_sink`, and the pumps.
+Bites 1-3 (ledger, the two pumps, the anomaly sink) deliberately take every path *injected* so their cores stay hermetic and 100%-testable (see `pape-docs/0005`). This module is the first place the real defaults are materialized: the SQLite ledger and staging tree under `Application Support`, the anomaly log under `Logs`, and the `Brisbane`/`Anhinga` mounts under `/Volumes`. The `guard` calls `Paths.default()`, `ensure_local_dirs()`, and hands the fields to `Ledger.open`, `open_anomaly_sink`, and the pumps.
 
 Path composition is **base-dir-injected** (`Paths.resolve`), so it is pure and testable, and the only real-filesystem read lives in the thin `Paths.default` wrapper (the `intake.real_eject` precedent). That injection is also what keeps a future move to a system-level daemon cheap: a LaunchDaemon variant just resolves against `library_dir=Path("/Library")` instead of the user's `~/Library`, with no change to the logic here (the design fork itself is captured in `pape-docs/0006`).
 
@@ -31,12 +31,6 @@ _DB_FILENAME = "ledger.sqlite"
 _STAGING_DIR_NAME = "staging"
 """The internal-SSD staging tree, nested under the support dir (Carter-chosen location)."""
 
-_CACHE_FILENAME = "locations.json"
-"""The recent-locations cache within the support dir (`geocode.LocationCache` owns no filename)."""
-
-_GPS_STATUS_CACHE_FILENAME = "gps-status.json"
-"""The GPS-status verdict cache within the support dir (`gps_status_cache` owns no filename)."""
-
 _LOCK_FILENAME = "guard.lock"
 """The single-instance lock within the support dir (`guard.single_instance` owns no filename)."""
 
@@ -57,12 +51,6 @@ class Paths:
 
     staging_root: Path
     """The internal-SSD staging tree, `support_dir / "staging"`; the single-copy window until flush."""
-
-    locations_cache_path: Path
-    """The recent-locations cache, `support_dir / "locations.json"`; feeds `geocode.LocationCache.open`."""
-
-    gps_status_cache_path: Path
-    """The GPS-status verdict cache, `support_dir / "gps-status.json"`; feeds `gps_status_cache.GpsStatusCache.open`. Disposable/mtime-keyed — safe to delete to force a full re-scan."""
 
     lock_path: Path
     """The single-instance lock, `support_dir / "guard.lock"`; `guard.single_instance` creates it on first open."""
@@ -88,8 +76,6 @@ class Paths:
             support_dir=support_dir,
             db_path=support_dir / _DB_FILENAME,
             staging_root=support_dir / _STAGING_DIR_NAME,
-            locations_cache_path=support_dir / _CACHE_FILENAME,
-            gps_status_cache_path=support_dir / _GPS_STATUS_CACHE_FILENAME,
             lock_path=support_dir / _LOCK_FILENAME,
             log_dir=library_dir / "Logs" / _APP_DIR_NAME,
             brisbane_root=volumes_dir / BRISBANE_LABEL,

@@ -44,13 +44,12 @@ def _reader(
     *,
     unreadable: Container[str] = frozenset(),
     capture: datetime.datetime = _CAPTURE,
-    gps: str | None = "A",
 ) -> Callable[[list[Path]], list[ExifRecord]]:
     """Return a fake `read_exif`: one record per path, minus any name in `unreadable`."""
 
     def read(paths: list[Path]) -> list[ExifRecord]:
         return [
-            ExifRecord(path=path, captured_at=capture, gps_status=gps)
+            ExifRecord(path=path, captured_at=capture)
             for path in paths
             if path.name not in unreadable
         ]

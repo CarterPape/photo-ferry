@@ -1,7 +1,7 @@
 """
-Batch-read the EXIF photo-ferry needs: capture time and GPS-fix status.
+Batch-read the EXIF photo-ferry needs: capture time.
 
-The one integration boundary in the foundation — it shells out to `exiftool` (via `pyexiftool`) over a single persistent process for the whole batch. It reads only: `DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder, and `GPSStatus` (`A` = has a fix, `V` = void) so a later bite can detect GPS-less shoots to backfill. Interpreting `GPSStatus` and writing coordinates back belong to the deferred `gps` module; this module only surfaces the raw tag.
+The one integration boundary in the foundation — it shells out to `exiftool` (via `pyexiftool`) over a single persistent process for the whole batch. It reads only `DateTimeOriginal` (+ sub-second) to route a photo to its capture-date folder. (GPS-fix detection lives in the separate `photo-locations` project now — see `pape-docs/0012`.)
 
 ⚠️ Capture time is kept **naive local wall-clock** — exactly as the camera wrote it. We never `.astimezone(UTC)` it: coercing a naive evening timestamp through the host's local zone to UTC rolls it into the next calendar day and files it under the wrong date. That is a real, shipped bug in the sibling project (`bird-photo-processor` pape-doc `0199`); photo-ferry must not repeat it.
 """
@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 
 _DATETIME_ORIGINAL = "EXIF:DateTimeOriginal"
 _SUBSEC_TIME_ORIGINAL = "EXIF:SubSecTimeOriginal"
-_GPS_STATUS = "EXIF:GPSStatus"
 
 _MICROSECOND_DIGITS = 6
 """EXIF SubSecTimeOriginal is a fraction-of-a-second string; left-justify to microseconds."""
@@ -33,12 +32,11 @@ class ExifRecord:
     """
     The EXIF facts photo-ferry routes on, for one photo.
 
-    `captured_at` is the camera's **naive local** `DateTimeOriginal` (sub-second precision when available), never timezone-shifted. `gps_status` is the raw `GPSStatus` tag — `"A"` (fix), `"V"` (void), or `None` if the tag is absent.
+    `captured_at` is the camera's **naive local** `DateTimeOriginal` (sub-second precision when available), never timezone-shifted.
     """
 
     path: Path
     captured_at: datetime.datetime
-    gps_status: str | None
 
 
 def _parse_timestamp(date_str: str, subsec_str: str) -> datetime.datetime | None:
@@ -76,7 +74,7 @@ def read_exif(paths: list[Path]) -> list[ExifRecord]:
     with exiftool.ExifToolHelper() as et:
         tag_dicts = et.get_tags(
             [str(path) for path in paths],
-            tags=[_DATETIME_ORIGINAL, _SUBSEC_TIME_ORIGINAL, _GPS_STATUS],
+            tags=[_DATETIME_ORIGINAL, _SUBSEC_TIME_ORIGINAL],
         )
 
     records: list[ExifRecord] = []
@@ -88,7 +86,5 @@ def read_exif(paths: list[Path]) -> list[ExifRecord]:
         if captured_at is None:
             logger.warning("Skipping %s: no parseable DateTimeOriginal", path.name)
             continue
-        raw_status = tags.get(_GPS_STATUS)
-        gps_status = str(raw_status) if raw_status is not None else None
-        records.append(ExifRecord(path=path, captured_at=captured_at, gps_status=gps_status))
+        records.append(ExifRecord(path=path, captured_at=captured_at))
     return records
